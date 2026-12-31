@@ -4,6 +4,11 @@
 
 > 删除进不了回收站，无法恢复。请只选自己不再需要的会话。
 
+### 0.6.1
+
+- 新增 `npx` 安装入口：`npx -y dsh-session-gardener@latest` 会调用本机 `dsh plugin --profile desktop add dsh-session-gardener@latest`，自动安装或更新本插件；按提示重启 DSH 即可。
+- 支持 `--profile <name>`、`--dsh <cli路径>`、`--dry-run`，以及 `npx -y dsh-session-gardener@latest uninstall` 卸载。
+
 ### 0.6.0
 
 - 项目、插件标识和界面标题统一改为 **dsh-session-gardener / 会话整理**，和 npm 包名保持一致。
@@ -71,7 +76,32 @@
 
 ## 安装 / 首次使用
 
-要求 **DSH ≥ 0.4.0-rc.2**。新安装或从旧包迁移到 0.6.0 时，请按下面的方式安装；装好 0.6.0 后，后续版本才能在官方插件页里自动检查和更新。
+要求 **DSH ≥ 0.4.0-rc.2**。新安装或从旧包迁移到 0.6.x 时，请按下面的方式安装；装好 0.6.0 后，后续版本才能在官方插件页里自动检查和更新。
+
+### 一条命令安装 / 更新（npx）
+
+请先**完全退出 DSH Desktop**，然后在终端运行：
+
+```powershell
+npx -y dsh-session-gardener@latest
+```
+
+这条命令会使用 PATH 中的 `dsh` CLI，把 npm 上的最新版本安装到 `desktop` profile（默认命令为 `add dsh-session-gardener@latest`）。装完重新打开 DSH Desktop，在「插件」页确认插件已启用即可；之后可在官方插件详情里检查和更新后续版本。
+
+其他 profile 或 `dsh` 不在 PATH 时：
+
+```powershell
+npx -y dsh-session-gardener@latest --profile work
+npx -y dsh-session-gardener@latest --dsh "D:\DeepSeek Harness\resources\runtime\cli\bin\dsh.cmd"
+```
+
+只想预览实际会执行的 DSH 命令时加 `--dry-run`。卸载：
+
+```powershell
+npx -y dsh-session-gardener@latest uninstall
+```
+
+> `npx` 安装的是本插件的命令行入口；DSH 插件本身仍由 DSH 的官方插件管理器安装进对应 profile。需要在运行 `npx` 的机器上已经安装 DSH Desktop / `dsh` CLI。
 
 在 DSH 界面里：
 
@@ -96,7 +126,7 @@ dsh plugin --profile desktop add https://codeload.github.com/695132071/dsh-sessi
 本地开发/自测可在本目录执行 `npm pack` 后安装生成的 `.tgz`：
 
 ```powershell
-dsh plugin --profile desktop add .\dsh-session-gardener-0.6.0.tgz
+dsh plugin --profile desktop add .\dsh-session-gardener-0.6.1.tgz
 ```
 
 即使通过本地 `.tgz` 安装，0.5.0 起也会在官方插件页显示版本信息并在发布更高版本后提供更新。
@@ -133,6 +163,8 @@ node --check .\lib\index.js
 node --check .\lib\client.js
 node --check .\lib\updater.js
 node --check .\lib\manager-adapter.js
+node --check .\lib\cli.js
+node --check .\bin\dsh-session-gardener.mjs
 ```
 
 测试仅在系统临时目录模拟 DSH 状态、删除事务、正式版/正式清单、main 归档和插件管理器，不读取或删除真实会话，不访问真实 GitHub，也不触发真实自更新。它校验插件只经官方入口删除、错误映射、批量父子级联处理、统计口径、缓存只读策略，以及正式版优先、官方资产 URL、SHA-256 不匹配拒绝、tar 路径/链接/版本/仓库身份校验、下载校验先于备份卸载、固定 SHA、官方管理器调用顺序、失败回滚、并发保护、中断状态恢复和官方插件页适配器边界。
