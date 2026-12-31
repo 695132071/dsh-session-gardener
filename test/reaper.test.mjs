@@ -1,265 +1,405 @@
 /**
- * dsh-session-reaper 删除逻辑测试。
+ * dsh-session-reaper 0.3.0 回归测试（DSH 0.4 官方删除事务）。
  *
- * 全程在临时 DSH_HOME 上跑，不碰真实数据。
- * 验证点：活跃拦截 / 五步顺序 / 孤儿判定 / 软链接不追删。
+ * 只在系统临时目录创建假会话；workspaceRegistry 是可控替身，用来断言插件
+ * 只调 deleteSession，不自行停活、摘账本、rm 日志，也不在线强删投影缓存。
  */
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import zlib from "node:zlib";
 import test from "node:test";
 
-import { purgeOne, purgeOrphans, purgeCaches, buildStats, removeTarget, readSessionMeta } from "../lib/index.js";
+import {
+  buildStats,
+  dispatch,
+  purgeCaches,
+  purgeOne,
+  purgeOrphans,
+  listOrphanCaches,
+} from "../lib/index.js";
 
-function makeHome() {
+function makeHome(t) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "reaper-"));
+  const previous = process.env.DSH_HOME;
   process.env.DSH_HOME = home;
+  t.after(() => {
+    if (previous === undefined) delete process.env.DSH_HOME;
+    else process.env.DSH_HOME = previous;
+    fs.rmSync(home, { recursive: true, force: true });
+  });
   return home;
 }
 
 function writeSession(home, workspaceDir, sessionId, header) {
   const dir = path.join(home, "sessions", workspaceDir, sessionId);
   fs.mkdirSync(dir, { recursive: true });
-  if (header !== null) {
-    const line = `${JSON.stringify(header)}\n`;
-    const packed = zlib.zstdCompressSync(Buffer.from(line, "utf8"));
-    fs.writeFileSync(path.join(dir, "session.v4.jsonl.zstd"), packed);
+  const file = path.join(dir, "session.v4.jsonl.zstd");
+  if (header === null) {
+    fs.writeFileSync(file, "not-zstd");
   } else {
-    fs.writeFileSync(path.join(dir, "session.v4.jsonl.zstd"), "not-zstd");
+    const line = `${JSON.stringify(header)}\n`;
+    fs.writeFileSync(file, zlib.zstdCompressSync(Buffer.from(line, "utf8")));
   }
   return dir;
 }
 
-function writeSessionLines(home, workspaceDir, sessionId, records) {
-  const dir = path.join(home, "sessions", workspaceDir, sessionId);
-  fs.mkdirSync(dir, { recursive: true });
-  const body = records.map((record) => JSON.stringify(record)).join("\n") + "\n";
-  fs.writeFileSync(
-    path.join(dir, "session.v4.jsonl.zstd"),
-    zlib.zstdCompressSync(Buffer.from(body, "utf8")),
-  );
-  return dir;
-}
-
-function writeProjCache(home, sessionId) {
+function writeProjCache(home, key) {
   const dir = path.join(home, "storages", "session_projcache", "sessions");
   fs.mkdirSync(dir, { recursive: true });
-  const fp = path.join(dir, `${sessionId}.json`);
-  fs.writeFileSync(fp, JSON.stringify({ id: sessionId }));
-  return fp;
+  const file = path.join(dir, `${key}.json`);
+  fs.writeFileSync(file, JSON.stringify({ key }));
+  return file;
 }
 
-function makeRegistry({ sessionIds = [], active = [] } = {}) {
-  const calls = { archive: [], unarchive: [], detach: [] };
-  const live = new Set(active);
-  const archived = new Set();
+function namedError(name, message = "raw failure") {
+  return Object.assign(new Error(message), { name });
+}
+
+function makeRegistry({ deleteSession, sessionIds = [] } = {}) {
+  const calls = { archive: [], unarchive: [], detach: [], delete: [] };
   const workspace = {
     id: "ws-1",
-    path: "D:\\fake-workspace",
     title: "fake",
     record: { sessionIds: [...sessionIds] },
     get sessionIds() {
       return this.record.sessionIds;
     },
-    async detachSession(id) {
-      calls.detach.push(id);
-      this.record.sessionIds = this.record.sessionIds.filter((item) => item !== id);
-    },
   };
   const registry = {
     list: () => [workspace],
-    get archivedSessionIds() {
-      return [...archived];
-    },
+    archivedSessionIds: [],
     pinnedSessionIds: [],
-    async archiveSession(id, options = {}) {
-      calls.archive.push({ id, stopActivity: options.stopActivity === true });
-      if (live.has(id) && options.stopActivity !== true) {
-        throw new Error(`workspace session '${id}' is active`);
-      }
-      archived.add(id);
+    async archiveSession(...args) {
+      calls.archive.push(args);
+      throw new Error("插件不应自行调用 archiveSession");
     },
-    async unarchiveSession(id) {
-      calls.unarchive.push(id);
-      archived.delete(id);
+    async unarchiveSession(...args) {
+      calls.unarchive.push(args);
+      throw new Error("插件不应自行调用 unarchiveSession");
     },
   };
-  return { registry, calls, workspace };
+  if (sessionIds.length > 0) {
+    workspace.detachSession = async (...args) => {
+      calls.detach.push(args);
+      throw new Error("插件不应自行调用 detachSession");
+    };
+  }
+  if (deleteSession !== undefined) {
+    registry.deleteSession = async (id) => {
+      calls.delete.push(id);
+      return deleteSession(id, calls);
+    };
+  }
+  return { registry, calls };
 }
 
 const ctxOf = (registry) => ({ workspaceRegistry: registry });
 
-test("活跃会话默认被拒绝，force 才停活", async () => {
-  const home = makeHome();
-  writeSession(home, "ws-a", "sess-live", { type: "session", id: "sess-live", delegationDepth: 0 });
-  const { registry, calls } = makeRegistry({ sessionIds: ["sess-live"], active: ["sess-live"] });
-
-  await assert.rejects(() => purgeOne(ctxOf(registry), "sess-live", false), (error) => error.code === "SESSION_ACTIVE");
-  assert.equal(fs.existsSync(path.join(home, "sessions", "ws-a", "sess-live")), true, "被拒时不得删文件");
-
-  await purgeOne(ctxOf(registry), "sess-live", true);
-  assert.deepEqual(calls.archive.at(-1), { id: "sess-live", stopActivity: true });
-  assert.equal(fs.existsSync(path.join(home, "sessions", "ws-a", "sess-live")), false);
-});
-
-test("五步全走：账本摘除 + 归档集摘除 + 目录与缓存删除", async () => {
-  const home = makeHome();
-  const dir = writeSession(home, "ws-a", "sess-1", { type: "session", id: "sess-1", delegationDepth: 0 });
-  const cached = writeProjCache(home, "sess-1");
-  const { registry, calls, workspace } = makeRegistry({ sessionIds: ["sess-1", "keep-me"] });
+test("单个删除只调用官方 deleteSession；不自行删日志或缓存", async (t) => {
+  const home = makeHome(t);
+  const dir = writeSession(home, "ws-a", "sess-1", { type: "session", id: "sess-1" });
+  const child = writeSession(home, "ws-a", "sess-child", { type: "session", id: "sess-child" });
+  const cache = writeProjCache(home, "sess-1");
+  const { registry, calls } = makeRegistry({
+    sessionIds: ["sess-1"],
+    deleteSession: async (id) => {
+      fs.rmSync(dir, { recursive: true, force: true });
+      fs.rmSync(child, { recursive: true, force: true });
+      return [id, "sess-child"];
+    },
+  });
 
   const result = await purgeOne(ctxOf(registry), "sess-1", false);
 
-  assert.equal(result.detached, 1);
-  assert.deepEqual(calls.detach, ["sess-1"]);
-  assert.deepEqual(calls.unarchive, ["sess-1"]);
-  assert.deepEqual(workspace.record.sessionIds, ["keep-me"], "其他会话不得受影响");
-  assert.equal(registry.archivedSessionIds.length, 0, "归档集必须清空，否则留幽灵 id");
-  assert.equal(fs.existsSync(dir), false);
-  assert.equal(fs.existsSync(cached), false);
-});
-
-test("孤儿扫描：记账中的跳过，能收养的也跳过，只删真孤儿", async () => {
-  const home = makeHome();
-  const kept = writeSession(home, "ws-a", "sess-kept", { type: "session", id: "sess-kept", delegationDepth: 0 });
-  // 头部完好 → DSH 重启会按 cwd 收养，不能删
-  const pending = writeSession(home, "ws-a", "sess-pending", {
-    type: "session",
-    id: "sess-pending",
-    cwd: "D:\\fake-workspace",
-    delegationDepth: 1,
+  assert.deepEqual(result, {
+    sessionId: "sess-1",
+    deleted: true,
+    deletedIds: ["sess-1", "sess-child"],
   });
-  // 头部损坏 → 永远不可能被收养，才是真孤儿
-  const orphan = writeSession(home, "ws-a", "sess-orphan", null);
-  const orphanCache = writeProjCache(home, "sess-orphan");
-  const { registry } = makeRegistry({ sessionIds: ["sess-kept"] });
-
-  const rows = await purgeOrphans(ctxOf(registry), null);
-
-  assert.equal(fs.existsSync(kept), true, "记账中的会话不能被当孤儿删");
-  assert.equal(fs.existsSync(pending), true, "能被收养的会话不能删，删工作区后它们只是暂时未分组");
-  assert.equal(fs.existsSync(orphan), false);
-  assert.equal(fs.existsSync(orphanCache), false);
-  assert.ok(rows.some((row) => row.sessionId === "sess-kept" && row.skipped === "accounted"));
-  assert.ok(rows.some((row) => row.sessionId === "sess-pending" && row.skipped === "adoptable"));
+  assert.deepEqual(calls.delete, ["sess-1"]);
+  assert.deepEqual(calls.archive, []);
+  assert.deepEqual(calls.detach, []);
+  assert.deepEqual(calls.unarchive, []);
+  assert.equal(fs.existsSync(dir), false, "日志应由官方事务删除");
+  assert.equal(fs.existsSync(child), false, "后代的删除由官方返回值体现");
+  assert.equal(fs.existsSync(cache), true, "插件不能再手删投影缓存");
 });
 
-test("统计区分真孤儿与待收养", async () => {
-  const home = makeHome();
-  writeSession(home, "ws-a", "sess-kept", { type: "session", id: "sess-kept", delegationDepth: 0 });
-  writeSession(home, "ws-a", "sess-pending", {
-    type: "session",
-    id: "sess-pending",
-    cwd: "D:\\fake-workspace",
-    delegationDepth: 0,
+test("旧前端传 force 不会触发第二套删除流程", async (t) => {
+  makeHome(t);
+  const { registry, calls } = makeRegistry({
+    sessionIds: ["sess-live"],
+    deleteSession: async (id) => [id, "side-1"],
   });
-  writeSession(home, "ws-a", "sess-orphan", null);
-  const { registry } = makeRegistry({ sessionIds: ["sess-kept"] });
 
-  const stats = await buildStats(ctxOf(registry));
-  assert.equal(stats.totals.count, 3);
-  assert.equal(stats.totals.orphanCount, 1, "只有头部损坏的算孤儿");
-  assert.equal(stats.totals.pendingCount, 1, "头部完好的算待收养");
-  assert.ok(stats.totals.bytes > 0);
-  assert.equal(stats.sessions.find((row) => row.sessionId === "sess-orphan").orphan, true);
-  assert.equal(stats.sessions.find((row) => row.sessionId === "sess-pending").pendingAdoption, true);
-  assert.equal(stats.sessions.find((row) => row.sessionId === "sess-pending").orphan, false);
+  const result = await purgeOne(ctxOf(registry), "sess-live", true);
+
+  assert.deepEqual(result.deletedIds, ["sess-live", "side-1"]);
+  assert.deepEqual(calls.delete, ["sess-live"], "包括活跃会话在内只走一次官方事务");
+  assert.deepEqual(calls.archive, []);
 });
 
-test("孤立投影缓存：会话目录没了才算，删掉不留会话", async () => {
-  const home = makeHome();
-  writeSession(home, "ws-a", "sess-kept", { type: "session", id: "sess-kept", delegationDepth: 0 });
-  const keptCache = writeProjCache(home, "sess-kept");
-  const strayCache = writeProjCache(home, "sess-gone");
-  const { registry } = makeRegistry({ sessionIds: ["sess-kept"] });
+test("官方删除失败时映射错误，且不继续执行任何本地清理", async (t) => {
+  const home = makeHome(t);
+  const dir = writeSession(home, "ws-a", "sess-busy", { type: "session", id: "sess-busy" });
+  const cache = writeProjCache(home, "sess-busy");
+  const { registry, calls } = makeRegistry({
+    sessionIds: ["sess-busy"],
+    deleteSession: async () => {
+      throw namedError("SessionAlreadyOwnedError", "locked by another process");
+    },
+  });
 
-  const stats = await buildStats(ctxOf(registry));
-  assert.equal(stats.totals.cacheCount, 1);
-
-  const rows = await purgeCaches();
-  assert.equal(rows.length, 1);
-  assert.equal(fs.existsSync(strayCache), false);
-  assert.equal(fs.existsSync(keptCache), true, "有会话目录的缓存不能删");
+  await assert.rejects(
+    () => purgeOne(ctxOf(registry), "sess-busy", false),
+    (error) => error.code === "SESSION_BUSY"
+      && error.detail === "locked by another process"
+      && /另一个 DSH 进程/.test(error.message),
+  );
+  assert.deepEqual(calls.delete, ["sess-busy"]);
+  assert.deepEqual(calls.archive, []);
+  assert.equal(fs.existsSync(dir), true);
+  assert.equal(fs.existsSync(cache), true);
 });
 
-test("空白会话判定：没有 turn/start 就是空会话", () => {
-  const home = makeHome();
-  const blank = writeSessionLines(home, "ws-a", "sess-blank", [
-    { type: "session", id: "sess-blank", cwd: "D:\\x", delegationDepth: 0 },
-    { type: "permission/preset", seq: 0, time: 1, data: { preset: "workspace-write" } },
-    { type: "sandbox/mode", seq: 1, time: 1, data: { mode: "workspace-write" } },
-    { type: "approval/policy", seq: 2, time: 1, data: { policy: "ask" } },
-  ]);
-  const real = writeSessionLines(home, "ws-a", "sess-real", [
-    { type: "session", id: "sess-real", cwd: "D:\\x", delegationDepth: 0 },
-    { type: "turn/start", seq: 1, time: 2 },
-    { type: "user/message", seq: 2, time: 3 },
-    { type: "turn/start", seq: 3, time: 4 },
-  ]);
-
-  const blankMeta = readSessionMeta(blank);
-  const realMeta = readSessionMeta(real);
-
-  assert.equal(blankMeta.blank, true, "只有初始化事件的会话是空会话");
-  assert.equal(blankMeta.turns, 0);
-  assert.equal(blankMeta.header?.id, "sess-blank");
-
-  assert.equal(realMeta.blank, false, "有 turn/start 就不是空会话");
-  assert.equal(realMeta.turns, 2, "数到两个 turn/start");
-  assert.equal(realMeta.header?.id, "sess-real");
-});
-
-test("统计把空会话单独计数", async () => {
-  const home = makeHome();
-  writeSessionLines(home, "ws-a", "sess-blank", [
-    { type: "session", id: "sess-blank", cwd: "D:\\x", delegationDepth: 0 },
-    { type: "permission/preset", seq: 0, time: 1, data: { preset: "workspace-write" } },
-  ]);
-  writeSessionLines(home, "ws-a", "sess-real", [
-    { type: "session", id: "sess-real", cwd: "D:\\x", delegationDepth: 0 },
-    { type: "turn/start", seq: 1, time: 2 },
-  ]);
-  const { registry } = makeRegistry({ sessionIds: ["sess-blank", "sess-real"] });
-
-  const stats = await buildStats(ctxOf(registry));
-  assert.equal(stats.totals.count, 2);
-  assert.equal(stats.totals.blankCount, 1);
-  assert.equal(stats.sessions.find((row) => row.sessionId === "sess-blank").blank, true);
-  assert.equal(stats.sessions.find((row) => row.sessionId === "sess-real").turns, 1);
-});
-
-test("软链接只摘链接本身，不追删目标", async () => {
-  const home = makeHome();
-  const target = path.join(home, "real-target");
-  fs.mkdirSync(target, { recursive: true });
-  fs.writeFileSync(path.join(target, "important.txt"), "keep me");
-
-  const link = path.join(home, "link-to-target");
-  try {
-    fs.symlinkSync(target, link, "junction");
-  } catch {
-    return; // 无权限建链接时跳过
+test("官方错误类名映射为稳定错误码，未知错误不吞掉详情", async () => {
+  const cases = [
+    ["WorkspaceUnknownSessionError", "SESSION_NOT_FOUND"],
+    ["WorkspaceSessionDeleteOriginError", "SUBAGENT_HAS_PARENT"],
+    ["WorkspaceSessionDeleteUnsupportedError", "DELETE_UNSUPPORTED"],
+    ["WorkspaceSessionReleaseTimeoutError", "RELEASE_TIMEOUT"],
+    ["SessionAlreadyOwnedError", "SESSION_BUSY"],
+    ["WorkspaceSessionDeleteFailedError", "DELETE_FAILED"],
+    ["SomeFutureError", "DELETE_FAILED"],
+  ];
+  for (const [name, code] of cases) {
+    const { registry } = makeRegistry({
+      deleteSession: async () => {
+        throw namedError(name, `${name}: detail`);
+      },
+    });
+    await assert.rejects(
+      () => purgeOne(ctxOf(registry), "sess-x", false),
+      (error) => error.code === code && error.detail === `${name}: detail`,
+      name,
+    );
   }
-
-  const kind = await removeTarget(link);
-  assert.equal(kind, "link");
-  assert.equal(fs.existsSync(link), false);
-  assert.equal(fs.existsSync(path.join(target, "important.txt")), true, "目标文件必须还在");
 });
 
-test("损坏的 zstd 不影响删除", async () => {
-  const home = makeHome();
-  const dir = writeSession(home, "ws-a", "sess-broken", null);
-  const { registry } = makeRegistry({ sessionIds: ["sess-broken"] });
-  await purgeOne(ctxOf(registry), "sess-broken", false);
-  assert.equal(fs.existsSync(dir), false);
-});
-
-test("空 sessionId 被拒", async () => {
-  const home = makeHome();
-  const { registry } = makeRegistry({});
+test("空 sessionId 被拒；没有 deleteSession 的旧运行时不冒险删除", async () => {
+  const { registry, calls } = makeRegistry({ deleteSession: async () => [] });
   await assert.rejects(() => purgeOne(ctxOf(registry), "", false), (error) => error.code === "BAD_REQUEST");
+  assert.deepEqual(calls.delete, []);
+
+  const legacy = makeRegistry().registry;
+  await assert.rejects(() => purgeOne(ctxOf(legacy), "sess-x", false), (error) => error.code === "UNSUPPORTED");
+});
+
+test("批量：子会话先被官方拒绝时延后重试，父会话级联后记为已不存在", async () => {
+  const ids = ["child", "parent", "other", "other-child"];
+  const parents = new Map([["child", "parent"], ["other-child", "other"]]);
+  const alive = new Set(ids);
+  const calls = [];
+  const registry = {
+    list: () => [],
+    archivedSessionIds: [],
+    pinnedSessionIds: [],
+    async deleteSession(id) {
+      calls.push(id);
+      if (!alive.has(id)) throw namedError("WorkspaceUnknownSessionError");
+      if (parents.has(id) && alive.has(parents.get(id))) throw namedError("WorkspaceSessionDeleteOriginError");
+      const descendants = [...alive].filter((candidate) => {
+        let current = candidate;
+        while (parents.has(current)) {
+          current = parents.get(current);
+          if (current === id) return true;
+        }
+        return candidate === id;
+      });
+      // 与官方一样按祖先在前返回，且后代先落盘（替身只维护集合）。
+      const deleted = [id, ...descendants.filter((item) => item !== id)];
+      for (const item of deleted) alive.delete(item);
+      return deleted;
+    },
+  };
+
+  const result = await dispatch(ctxOf(registry), "deleteMany", {
+    sessionIds: ["child", "parent", "other-child", "other"],
+  });
+
+  assert.deepEqual(result.failed, []);
+  assert.deepEqual(calls, ["child", "parent", "other-child", "other", "child", "other-child"]);
+  assert.deepEqual(result.done.map((item) => [item.sessionId, item.deleted]), [
+    ["parent", true],
+    ["other", true],
+    ["child", false],
+    ["other-child", false],
+  ]);
+  assert.equal(result.done[0].deletedIds.includes("child"), true);
+  assert.equal(result.done[0].deletedIds.includes("other"), false);
+  assert.equal(result.done[2].alreadyGone, true);
+  assert.equal(alive.size, 0);
+});
+
+test("批量：单条失败进入 failed，其余继续；不存在单独记为 alreadyGone", async () => {
+  const { registry, calls } = makeRegistry({
+    deleteSession: async (id) => {
+      if (id === "bad") throw new Error("disk full");
+      if (id === "gone") throw namedError("WorkspaceUnknownSessionError");
+      return [id];
+    },
+  });
+  const result = await dispatch(ctxOf(registry), "deleteMany", {
+    sessionIds: ["bad", "gone", "good"],
+  });
+  assert.deepEqual(calls.delete, ["bad", "gone", "good"]);
+  assert.deepEqual(result.done, [
+    { sessionId: "gone", deleted: false, alreadyGone: true, deletedIds: [] },
+    { sessionId: "good", deleted: true, deletedIds: ["good"] },
+  ]);
+  assert.equal(result.failed.length, 1);
+  assert.equal(result.failed[0].sessionId, "bad");
+  assert.equal(result.failed[0].code, "DELETE_FAILED");
+  assert.match(result.failed[0].message, /disk full/);
+});
+
+test("未登记清理：仅合法且无 cwd 的未记账日志走官方删除", async (t) => {
+  const home = makeHome(t);
+  const kept = writeSession(home, "ws-a", "kept", { type: "session", id: "kept" });
+  const pending = writeSession(home, "ws-a", "pending", { type: "session", id: "pending", cwd: "D:\\fake" });
+  const unreadable = writeSession(home, "ws-a", "unreadable", null);
+  const orphan = writeSession(home, "ws-a", "orphan", { type: "session", id: "orphan", delegationDepth: 1 });
+  const busy = writeSession(home, "ws-a", "fails", { type: "session", id: "fails" });
+  const orphanCache = writeProjCache(home, "orphan");
+  const { registry, calls } = makeRegistry({
+    sessionIds: ["kept"],
+    deleteSession: async (id) => {
+      if (id === "orphan") {
+        fs.rmSync(orphan, { recursive: true, force: true });
+        return [id, "orphan-side"];
+      }
+      if (id === "fails") throw namedError("SessionAlreadyOwnedError", "busy");
+      throw new Error(`本不应尝试删除 ${id}`);
+    },
+  });
+
+  const results = await purgeOrphans(ctxOf(registry), null);
+  const byId = new Map(results.map((row) => [row.sessionId, row]));
+
+  assert.deepEqual([...calls.delete].sort(), ["fails", "orphan"]);
+  assert.deepEqual(calls.archive, []);
+  assert.equal(byId.get("kept").skipped, "accounted");
+  assert.equal(byId.get("pending").skipped, "adoptable");
+  assert.equal(byId.get("unreadable").skipped, "unreadable");
+  assert.equal(byId.get("orphan").removed, "session");
+  assert.deepEqual(byId.get("orphan").deletedIds, ["orphan", "orphan-side"]);
+  assert.equal(byId.get("orphan").bytes > 0, true);
+  assert.equal(byId.get("fails").code, "SESSION_BUSY");
+  assert.match(byId.get("fails").error, /另一个 DSH 进程/);
+  assert.equal(fs.existsSync(kept), true);
+  assert.equal(fs.existsSync(pending), true);
+  assert.equal(fs.existsSync(unreadable), true);
+  assert.equal(fs.existsSync(busy), true);
+  assert.equal(fs.existsSync(orphan), false);
+  assert.equal(fs.existsSync(orphanCache), true, "残留缓存留给 DSH 自动失效，不手删");
+});
+
+test("未登记清理：先删父会话，子代理由官方级联清理并记为 already-gone", async (t) => {
+  const home = makeHome(t);
+  const child = writeSession(home, "ws-a", "a-child", { type: "session", id: "a-child", parentSession: "z-root", origin: "subagent", delegationDepth: 1 });
+  const root = writeSession(home, "ws-a", "z-root", { type: "session", id: "z-root", delegationDepth: 0 });
+  const { registry, calls } = makeRegistry({
+    deleteSession: async (id) => {
+      if (id === "z-root") {
+        fs.rmSync(root, { recursive: true, force: true });
+        fs.rmSync(child, { recursive: true, force: true });
+        return ["z-root", "a-child"];
+      }
+      if (id === "a-child" && !fs.existsSync(child)) throw namedError("WorkspaceUnknownSessionError");
+      throw namedError("WorkspaceSessionDeleteOriginError");
+    },
+  });
+  const results = await purgeOrphans(ctxOf(registry), null);
+  assert.deepEqual(calls.delete, ["z-root", "a-child"]);
+  assert.equal(results.find((row) => row.sessionId === "z-root").removed, "session");
+  assert.deepEqual(results.find((row) => row.sessionId === "a-child"), { sessionId: "a-child", skipped: "already-gone" });
+  assert.equal(results.some((row) => row.error !== undefined), false);
+});
+
+test("统计按 workspace.id 和可见 sessionIds 归属；损坏日志标为无法识别", async (t) => {
+  const home = makeHome(t);
+  writeSession(home, "dir-a", "sess-a", { type: "session", id: "sess-a" });
+  writeSession(home, "dir-a", "sess-b", { type: "session", id: "sess-b" });
+  writeSession(home, "dir-a", "sess-hidden", { type: "session", id: "sess-hidden" });
+  writeSession(home, "dir-a", "pending", { type: "session", id: "pending", cwd: "D:\\fake" });
+  writeSession(home, "dir-a", "bad", null);
+  writeProjCache(home, "sess-a");
+  writeProjCache(home, "ghost-cache");
+
+  // 模拟 DSH 0.4：WorkspaceEntity 没有 path；getter 过滤掉不存在的账本 id。
+  // 两个工作区故意共用同一个显示标题/目录，仍必须保留各自的身份。
+  const wsA = {
+    id: "ws-a",
+    title: "同名工作区",
+    record: { sessionIds: ["sess-a", "sess-hidden", "stale-id"] },
+    get sessionIds() { return ["sess-a"]; },
+  };
+  const wsB = {
+    id: "ws-b",
+    title: "同名工作区",
+    record: { sessionIds: ["sess-b"] },
+    get sessionIds() { return ["sess-b"]; },
+  };
+  const registry = {
+    list: () => [wsA, wsB],
+    archivedSessionIds: ["sess-b"],
+    pinnedSessionIds: ["sess-a"],
+  };
+
+  const stats = await buildStats(ctxOf(registry));
+  const rows = new Map(stats.sessions.map((row) => [row.sessionId, row]));
+
+  assert.deepEqual(stats.workspaces.map((ws) => ws.id), ["ws-a", "ws-b"]);
+  assert.equal(rows.has("sess-hidden"), true);
+  assert.equal(rows.get("sess-a").workspaceId, "ws-a");
+  assert.equal(rows.get("sess-b").workspaceId, "ws-b");
+  assert.equal(rows.get("sess-b").archived, true);
+  assert.equal(rows.get("sess-a").pinned, true);
+  assert.equal(rows.get("sess-hidden").accounted, false, "原始 record 里的残项不能算可见归属");
+  assert.equal(rows.get("sess-hidden").orphan, true);
+  assert.equal(rows.get("pending").pendingAdoption, true);
+  assert.equal(rows.get("pending").orphan, false);
+  assert.equal(rows.get("bad").unreadable, true);
+  assert.equal(rows.get("bad").orphan, false, "解析失败的日志不得被猜成可删孤儿");
+  assert.equal(stats.totals.count, 5);
+  assert.equal(stats.totals.orphanCount, 1);
+  assert.equal(stats.totals.pendingCount, 1);
+  assert.equal(stats.totals.unreadableCount, 1);
+  assert.equal(stats.totals.cacheCount, 1);
+  assert.equal(stats.orphanCaches[0].sessionId, "ghost-cache");
+});
+
+test("投影缓存只读统计；在线强删接口明确拒绝", async (t) => {
+  const home = makeHome(t);
+  const cache = writeProjCache(home, "ghost-cache");
+  const orphans = await listOrphanCaches();
+  assert.equal(orphans.length, 1);
+  await assert.rejects(() => purgeCaches(), (error) => error.code === "CACHE_CLEANUP_DISABLED");
+  await assert.rejects(
+    () => dispatch(ctxOf(makeRegistry().registry), "caches", {}),
+    (error) => error.code === "CACHE_CLEANUP_DISABLED",
+  );
+  assert.equal(fs.existsSync(cache), true);
+});
+
+test("前后端源码不再保留旧式强删、两段式 force 或按 path 分组", () => {
+  const client = fs.readFileSync(new URL("../lib/client.js", import.meta.url), "utf8");
+  const backend = fs.readFileSync(new URL("../lib/index.js", import.meta.url), "utf8");
+  assert.match(client, /groupTitle\(workspaceByKey\.get\(groupKey\)\)/);
+  assert.match(client, /row\.unreadable/);
+  assert.doesNotMatch(client, /titleByPath|rankByPath|onClick:\s*purgeCaches|SESSION_ACTIVE|force:\s*true/);
+  assert.match(backend, /await registry\.deleteSession\(sessionId\)/);
+  assert.doesNotMatch(backend, /removeTarget|\.rm\(|fsp\.unlink|registry\.archiveSession\(|detachSession\(/);
 });

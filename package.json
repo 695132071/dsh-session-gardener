@@ -1,7 +1,7 @@
 {
   "name": "dsh-session-reaper",
-  "version": "0.2.14",
-  "description": "DSH 会话终极清理：侧边栏右键直接永久删除会话及其全部落盘数据（目录 / 投影缓存 / 工作区账本 / 索引），带二次确认、运行中保护、软链接处理、孤儿扫描与批量清理。",
+  "version": "0.3.0",
+  "description": "DSH 0.4 会话清理：通过官方 deleteSession 事务永久删除会话及子代理/侧对话后代，同步工作区、归档与置顶引用；提供按工作区 ID 分组的清理面板、未登记日志扫描和批量清理。",
   "type": "module",
   "main": "lib/index.js",
   "exports": {
@@ -18,6 +18,9 @@
     "cordis.patch.yml",
     "README.md"
   ],
+  "scripts": {
+    "test": "node --test"
+  },
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
@@ -27,7 +30,7 @@
       "inject": []
     }
   },
-  "dshTarget": "0.2.1-rc.2",
+  "dshTarget": "0.4.0-rc.2",
   "engines": {
     "node": ">=18"
   },
