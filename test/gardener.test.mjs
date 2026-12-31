@@ -45,6 +45,18 @@ function writeSession(home, workspaceDir, sessionId, header) {
   return dir;
 }
 
+function writeTitledSession(home, workspaceDir, sessionId, header, title) {
+  const dir = path.join(home, "sessions", workspaceDir, sessionId);
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, "session.v4.jsonl.zstd");
+  const records = [
+    JSON.stringify(header),
+    JSON.stringify({ type: "session/title", data: { title } }),
+  ].join("\n") + "\n";
+  fs.writeFileSync(file, zlib.zstdCompressSync(Buffer.from(records, "utf8")));
+  return dir;
+}
+
 function writeProjCache(home, key) {
   const dir = path.join(home, "storages", "session_projcache", "sessions");
   fs.mkdirSync(dir, { recursive: true });
@@ -389,15 +401,23 @@ test("统计按 workspace.id 和可见 sessionIds 归属；损坏日志标为无
 
 test("仍在主会话下的子代理提前禁删，不再显示成待收养或未登记", async (t) => {
   const home = makeHome(t);
-  writeSession(home, "ws-a", "root", { type: "session", id: "root" });
-  writeSession(home, "ws-a", "child", {
+  writeTitledSession(home, "ws-a", "root", { type: "session", id: "root" }, "项目主会话");
+  writeTitledSession(home, "ws-a", "child", {
     type: "session",
     id: "child",
     origin: "subagent",
     parentSession: "root",
     delegationDepth: 1,
     cwd: "D:\\fake",
-  });
+  }, "一级子代理");
+  writeTitledSession(home, "ws-a", "grandchild", {
+    type: "session",
+    id: "grandchild",
+    origin: "subagent",
+    parentSession: "child",
+    delegationDepth: 2,
+    cwd: "D:\\fake",
+  }, "二级子代理");
   writeSession(home, "ws-a", "lost-child", {
     type: "session",
     id: "lost-child",
@@ -419,6 +439,7 @@ test("仍在主会话下的子代理提前禁删，不再显示成待收养或�
   const stats = await buildStats(ctxOf(registry));
   const rows = new Map(stats.sessions.map((row) => [row.sessionId, row]));
   const child = rows.get("child");
+  const grandchild = rows.get("grandchild");
   const lost = rows.get("lost-child");
 
   assert.equal(child.origin, "subagent");
@@ -430,14 +451,21 @@ test("仍在主会话下的子代理提前禁删，不再显示成待收养或�
   assert.equal(child.deleteBlocked, true);
   assert.equal(child.deleteBlockedCode, "SUBAGENT_HAS_PARENT");
   assert.match(child.deleteBlockedMessage, /删除它的主会话/);
+  assert.equal(child.parentTitle, "项目主会话");
+  assert.equal(child.cascadeRootId, "root");
+  assert.equal(child.cascadeRootTitle, "项目主会话");
+  assert.equal(grandchild.protectedChild, true);
+  assert.equal(grandchild.parentTitle, "一级子代理");
+  assert.equal(grandchild.cascadeRootId, "root", "多级子代理也必须爬到同一个顶层删除入口");
+  assert.equal(grandchild.cascadeRootTitle, "项目主会话");
 
   assert.equal(lost.parentExists, false);
   assert.equal(lost.protectedChild, false);
   assert.equal(lost.pendingAdoption, true, "父会话已不存在的未记账子代理回到正常收养路径");
   assert.equal(lost.deleteBlockedCode, "PENDING_ADOPTION");
 
-  assert.equal(stats.totals.protectedCount, 1);
-  assert.equal(stats.totals.protectedBytes, child.bytes);
+  assert.equal(stats.totals.protectedCount, 2);
+  assert.equal(stats.totals.protectedBytes, child.bytes + grandchild.bytes);
   assert.equal(stats.totals.pendingCount, 1);
   assert.equal(stats.totals.orphanCount, 0);
 });
@@ -462,7 +490,10 @@ test("前后端源码不再保留旧式强删、两段式 force 或按 path 分�
   assert.match(client, /row\.unreadable/);
   assert.match(client, /if \(!workspace\) return "未分组"/);
   assert.match(client, /className: "dsh-gardener-panel-overview"/);
-  assert.match(client, /overviewNode,\s*h\("div", \{ key: "scroll", className: "dsh-gardener-panel-scroll" \}, listContent\)/);
+  assert.match(
+    client,
+    /overviewNode,\s*listTools,\s*h\("div", \{ key: "scroll", className: "dsh-gardener-panel-scroll" \}, listContent\),\s*renderFooter\(selectionActions\),\s*busyMask/,
+  );
   assert.match(client, /blockedMessage\(row\) === null/);
   assert.match(client, /row\.deleteBlockedMessage/);
   assert.match(client, /className: rowDeleting \? "dsh-gardener-row-deleting" : undefined/);
@@ -471,4 +502,42 @@ test("前后端源码不再保留旧式强删、两段式 force 或按 path 分�
   assert.doesNotMatch(client, /titleByPath|rankByPath|onClick:\s*purgeCaches|SESSION_ACTIVE|force:\s*true/);
   assert.match(backend, /await registry\.deleteSession\(sessionId\)/);
   assert.doesNotMatch(backend, /removeTarget|\.rm\(|fsp\.unlink|registry\.archiveSession\(|detachSession\(/);
+});
+
+test("会话面板契约：折叠动画、底栏选择操作、级联确认与删除遮罩", () => {
+  const client = fs.readFileSync(new URL("../lib/client.js", import.meta.url), "utf8");
+
+  // 分组是整行按钮 + 唯一 chevron，动画写在 grid-template-rows 上，不再用“已展开”文字标签。
+  assert.match(client, /className: "dsh-gardener-group-toggle"/);
+  assert.match(client, /"aria-expanded": !isCollapsed/);
+  assert.match(client, /grid-template-rows 220ms/);
+  assert.match(client, /\.dsh-gardener-group\.is-collapsed \.dsh-gardener-group-collapse\{grid-template-rows:0fr;opacity:0/);
+  assert.match(client, /inert: isCollapsed \|\| undefined/);
+  assert.doesNotMatch(client, /dsh-gardener-group-state/);
+
+  // 顶部固定：展开/收起工具条在滚动区外；选择操作在固定底栏，不再挤 overview。
+  assert.match(client, /className: "dsh-gardener-list-tools"/);
+  assert.match(client, /"全部展开"/);
+  assert.match(client, /"全部收起"/);
+  assert.match(client, /className: "dsh-gardener-btn-soft"/);
+  assert.match(client, /className: "dsh-gardener-foot-side"/);
+  assert.match(client, /"删除选中"/);
+  assert.match(client, /"取消选择"/);
+  assert.match(client, /renderFooter\(selectionActions\)/);
+
+  // 受保护子会话可选、可删，但实际删除入口必须是顶层父会话，并明确确认级联范围。
+  assert.match(client, /const cascadeForRow = \(row\) =>/);
+  assert.match(client, /删除该子会话需要连同父会话「\$\{cascade\.parentTitle\}」一起删除/);
+  assert.match(client, /随父会话「\$\{cascade\.parentTitle\}」删除/);
+  assert.match(client, /sessionId: entry\.rootId/);
+  assert.match(client, /api\("delete", \{ sessionId: entry\.rootId \}\)/);
+  assert.match(client, /api\("deleteMany", \{ sessionIds: targetIds \}\)/);
+
+  // 删除/刷新前台任务完成前：确认框和面板遮罩都在；刷新结束后才关闭并弹成功 Toast。
+  assert.match(client, /const deleteThenRefresh = async \(operation\) =>/);
+  assert.match(client, /const refreshed = await refresh\(\{ keepError: Boolean\(failure\) \}\)/);
+  assert.match(client, /className: "dsh-gardener-busy-mask"/);
+  assert.match(client, /deleting\.label \|\| "正在处理…"/);
+  assert.match(client, /if \(!refreshed\) return;\s*pushToast\(cascade \? "已连同父会话永久删除"/);
+  assert.match(client, /if \(!refreshed\) return;\s*pushToast\(cascadeCount > 0 \? "已连同对应父会话永久删除"/);
 });
