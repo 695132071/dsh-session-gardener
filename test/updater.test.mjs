@@ -757,21 +757,25 @@ test("归档校验：拒绝根目录外条目、路径穿越、链接条目、�
   );
 });
 
-test("源码契约：版本同步、前端发送 release/main 目标并接入三个更新 API", () => {
+test("源码契约：更新只走官方插件页，清理弹窗不再带自更新入口", () => {
   const pkg = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"));
   const client = fs.readFileSync(new URL("../lib/client.js", import.meta.url), "utf8");
   const backend = fs.readFileSync(new URL("../lib/index.js", import.meta.url), "utf8");
-  assert.equal(pkg.version, "0.4.0");
-  assert.match(client, /CLIENT_VERSION = "0\.4\.0"/);
+  assert.equal(pkg.version, "0.5.2");
+  assert.match(pkg.description, /官方插件页/);
+  assert.doesNotMatch(pkg.description, /插件内更新/);
   assert.match(client, /request\.confirmLabel \|\| "永久删除"/);
-  assert.match(client, /api\("updateCheck"/);
-  assert.match(client, /api\("updateStart"/);
-  assert.match(client, /channel: updateInfo\.channel/);
-  assert.match(client, /sha256: updateInfo\.sha256 \|\| null/);
-  assert.match(client, /api\("updateStatus"/);
-  assert.match(client, /if \(!open \|\| !Modal\) return null;/);
-  assert.match(backend, /case "updateCheck":/);
-  assert.match(backend, /case "updateStatus":/);
-  assert.match(backend, /case "updateStart":/);
+  assert.doesNotMatch(client, /检查更新|updateCheck|updateStart|updateStatus|CLIENT_VERSION|dsh-reaper-wide/);
+  assert.equal(client.includes("headless: true"), true);
+  assert.equal(client.includes("dsh-reaper-panel-closing"), true);
+  assert.equal(client.includes("dsh-reaper-spinner"), true);
+  // 热更新时旧样式节点还在；必须刷新内容，不能仅凭 id 存在就跳过注入。
+  assert.doesNotMatch(client, /if \(document\.getElementById\(STYLE_ID\)\) return;/);
+  assert.match(client, /if \(el\.textContent !== css\) el\.textContent = css;/);
+  assert.match(client, /height:min\(720px,calc\(100dvh - 48px\)\)!important/);
+  // 官方 Button 的 .button 也会声明 justify-content:center；展开态必须压过它。
+  assert.match(client, /\.dsh-reaper-trigger-wide\{width:100%!important;justify-content:flex-start!important;text-align:left!important;\}/);
+  assert.match(backend, /installManagerAdapter\(ctx\.get\("pluginManager"\)/);
+  assert.match(backend, /import \{ installManagerAdapter \} from "\.\/manager-adapter\.js"/);
   assert.equal(pkg.repository.url, REPOSITORY_URL);
 });
