@@ -4,9 +4,13 @@
 
 > 删除进不了回收站，无法恢复。请只选自己不再需要的会话。
 
+### 0.6.2
+
+- `npx` 安装时固定安装**本次 CLI 的精确版本**（当前为 `dsh-session-gardener@0.6.2`），不再依赖 npm/pnpm 的 `latest` 标签元数据同步时差，确保首次安装就拿到当前最新版。
+
 ### 0.6.1
 
-- 新增 `npx` 安装入口：`npx -y dsh-session-gardener@latest` 会调用本机 `dsh plugin --profile desktop add dsh-session-gardener@latest`，自动安装或更新本插件；按提示重启 DSH 即可。
+- 新增 `npx` 安装入口：`npx -y dsh-session-gardener@latest` 会调用本机 `dsh plugin --profile desktop add`，自动安装或更新本插件；按提示重启 DSH 即可。
 - 支持 `--profile <name>`、`--dsh <cli路径>`、`--dry-run`，以及 `npx -y dsh-session-gardener@latest uninstall` 卸载。
 
 ### 0.6.0
@@ -86,7 +90,7 @@
 npx -y dsh-session-gardener@latest
 ```
 
-这条命令会使用 PATH 中的 `dsh` CLI，把 npm 上的最新版本安装到 `desktop` profile（默认命令为 `add dsh-session-gardener@latest`）。装完重新打开 DSH Desktop，在「插件」页确认插件已启用即可；之后可在官方插件详情里检查和更新后续版本。
+这条命令会使用 PATH 中的 `dsh` CLI，把与本次 `npx` 相同版本的插件安装到 `desktop` profile（当前为 `add dsh-session-gardener@0.6.2`）。装完重新打开 DSH Desktop，在「插件」页确认插件已启用即可；之后可在官方插件详情里检查和更新后续版本。
 
 其他 profile 或 `dsh` 不在 PATH 时：
 
@@ -126,7 +130,7 @@ dsh plugin --profile desktop add https://codeload.github.com/695132071/dsh-sessi
 本地开发/自测可在本目录执行 `npm pack` 后安装生成的 `.tgz`：
 
 ```powershell
-dsh plugin --profile desktop add .\dsh-session-gardener-0.6.1.tgz
+dsh plugin --profile desktop add .\dsh-session-gardener-0.6.2.tgz
 ```
 
 即使通过本地 `.tgz` 安装，0.5.0 起也会在官方插件页显示版本信息并在发布更高版本后提供更新。

@@ -7,6 +7,7 @@ import test from "node:test";
 import {
   CliError,
   PACKAGE_NAME,
+  VERSION,
   commandFor,
   invokeDsh,
   parseArgs,
@@ -53,7 +54,7 @@ test("CLI 生成固定的 DSH 插件安装/卸载命令", () => {
     "--profile",
     "desktop",
     "add",
-    `${PACKAGE_NAME}@latest`,
+    `${PACKAGE_NAME}@${VERSION}`,
   ]);
   assert.deepEqual(pluginArgs("uninstall", "desktop"), [
     "plugin",
@@ -87,7 +88,7 @@ test("CLI 可沿 PATH 和 PATHEXT 发现 dsh", (t) => {
 });
 
 test("Windows 的 .cmd 经 shell 调用，POSIX 直接执行", () => {
-  const args = ["plugin", "--profile", "desktop", "add", `${PACKAGE_NAME}@latest`];
+  const args = ["plugin", "--profile", "desktop", "add", `${PACKAGE_NAME}@${VERSION}`];
   const win = commandFor("C:\\Program Files\\DeepSeek Harness\\dsh.cmd", args, {
     platform: "win32",
     env: { ComSpec: "C:\\Windows\\System32\\cmd.exe" },
@@ -95,7 +96,7 @@ test("Windows 的 .cmd 经 shell 调用，POSIX 直接执行", () => {
   assert.deepEqual(win.args, []);
   assert.equal(win.shell, true);
   assert.match(win.command, /^"C:\\Program Files\\DeepSeek Harness\\dsh\.cmd" "plugin" "--profile"/);
-  assert.match(win.command, /dsh-session-gardener@latest/);
+  assert.match(win.command, /dsh-session-gardener@\d+\.\d+\.\d+/);
 
   const posix = commandFor("/usr/local/bin/dsh", args, { platform: "linux", env: {} });
   assert.deepEqual(posix, { command: "/usr/local/bin/dsh", args });
@@ -105,7 +106,7 @@ test("实际启动假 dsh 时参数被原样转发", (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "gardener-spawn-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const log = path.join(root, "argv.txt");
-  const args = ["plugin", "--profile", "fixture profile", "add", `${PACKAGE_NAME}@latest`];
+  const args = ["plugin", "--profile", "fixture profile", "add", `${PACKAGE_NAME}@${VERSION}`];
   let cli;
   if (process.platform === "win32") {
     cli = path.join(root, "dsh.cmd");
@@ -121,7 +122,7 @@ test("实际启动假 dsh 时参数被原样转发", (t) => {
   assert.match(recorded, /plugin/);
   assert.match(recorded, /--profile/);
   assert.match(recorded, /fixture profile/);
-  assert.match(recorded, /dsh-session-gardener@latest/);
+  assert.match(recorded, /dsh-session-gardener@\d+\.\d+\.\d+/);
 });
 
 test("runCli --version/--dry-run 不启动 DSH；安装调用官方 plugin add", (t) => {
@@ -140,7 +141,7 @@ test("runCli --version/--dry-run 不启动 DSH；安装调用官方 plugin add",
 
   out = "";
   assert.equal(runCli(["--dry-run", "--profile", "work"], { stdout, stderr }), 0);
-  assert.match(out, /^dsh plugin --profile work add dsh-session-gardener@latest/);
+  assert.match(out, /^dsh plugin --profile work add dsh-session-gardener@\d+\.\d+\.\d+/);
 
   let called = null;
   assert.equal(
@@ -156,10 +157,10 @@ test("runCli --version/--dry-run 不启动 DSH；安装调用官方 plugin add",
   );
   if (process.platform === "win32") {
     assert.match(called.command, new RegExp(`^"${cli.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"`));
-    assert.match(called.command, /"plugin" "--profile" "work" "add" "dsh-session-gardener@latest"/);
+    assert.match(called.command, /"plugin" "--profile" "work" "add" "dsh-session-gardener@\d+\.\d+\.\d+"/);
   } else {
     assert.equal(called.command, cli);
-    assert.deepEqual(called.args, ["plugin", "--profile", "work", "add", "dsh-session-gardener@latest"]);
+    assert.deepEqual(called.args, ["plugin", "--profile", "work", "add", `${PACKAGE_NAME}@${VERSION}`]);
   }
 
   assert.equal(runCli(["--dry-run", "--profile", "bad name"], { stdout, stderr }), 2);
