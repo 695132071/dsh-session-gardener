@@ -1,8 +1,28 @@
 # dsh-session-reaper
 
-给 DSH 加一个「永久删除会话」入口和会话清理面板。**0.3.0 起适配 DSH 0.4，删除由宿主的 `workspaceRegistry.deleteSession()` 官方事务完成。**
+给 DSH 加一个「永久删除会话」入口和会话清理面板。**0.3.0 起适配 DSH 0.4，删除由宿主的 `workspaceRegistry.deleteSession()` 官方事务完成；0.4.0 起可在面板内检查并更新插件。**
 
 > 删除进不了回收站，无法恢复。请只选自己不再需要的会话。
+
+## 0.4.0 新增：插件内更新
+
+清理面板顶部新增「检查更新」和版本状态。更新目标版本必须**严格高于**当前插件版本；同版本重新提交或旧版本不会被当成更新。更新来源参考本机 `dsh-purge-community` 的发布校验做法，按以下顺序选择：
+
+1. **优先正式 GitHub Release**：只接受非 draft、非 prerelease 且 tag 为 `vX.Y.Z` 的正式版。安装包名必须是 `dsh-session-reaper-X.Y.Z.tgz`，下载地址必须精确等于本仓库该 tag 的官方 release 资产 URL。SHA-256 优先读取同版本 release 中的 `SHA256SUMS.txt`（同样校验官方 URL）；没有清单时使用该 GitHub 资产的 `digest: sha256:...`。两者都没有就拒绝更新，不会“先装了再说”。
+2. **回退 `main` 源码快照**：仓库还没有比当前版本更高的正式版时，通过 GitHub API 读取 `main` 当前 commit，再按**同一个完整 commit SHA** 读取 `package.json`。正式版可用时不会查询或安装 `main`。
+
+点「更新到 vX」并确认后：
+
+1. 插件重新核对远端目标。若版本、通道、commit 或 SHA-256 与检查时不同（例如期间发布了新正式版），会停止并要求重新检查，不改动当前安装。
+2. 先把安装包下载到内存（上限 50 MiB，超时 60 秒）并校验。正式版检查下载字节的 SHA-256；随后无论正式版还是 main，都在内存中解压并逐条检查 tar：**只允许常规文件和目录**，拒绝绝对路径、`..`、反斜杠、链接/设备等特殊条目、重复路径和根目录之外的条目；根目录只能是 `package/`（正式版）或 `dsh-session-reaper-<完整 commit>/`（main），并检查 `package.json` 的包名、目标版本、`repository` 指向 `695132071/dsh-session-reaper`、`main` 与 `dsh.bundle.patch` 文件真实存在。
+3. 校验通过才把归档写入 `DSH_HOME/dsh-session-reaper/updates/downloads/`，再把当前安装目录备份到 `DSH_HOME/dsh-session-reaper/updates/backups/`。下载、校验或备份失败都发生在卸载之前，旧版本保持原样。
+4. 由 DSH 官方 `pluginManager` 卸载旧版并安装**刚才校验过的本地 `.tgz`**（`file:` 路径），插件不直接修改 profile 或 `node_modules`。没有 HMR 时只调用安装器覆盖，不调用受限制的卸载接口。
+5. 面板显示下载、校验、备份、卸载、安装、恢复进度。更新成功后后端可能已热替换，点「刷新界面」加载新前端；若宿主只能延迟加载，会提示重启 DSH。
+6. 安装或启用失败时，自动用刚才的本地备份装回旧版，保留失败原因、原始版本和备份目录。**回滚也是安装操作，若同时遇到磁盘/网络故障可能失败**；此时面板明确显示「自动恢复失败」并给出备份路径，需到 DSH 插件管理重新安装。
+
+更新状态保存在 `DSH_HOME/dsh-session-reaper/updates/status.json`，记录来源通道、commit、SHA-256、归档校验值和备份位置。刷新页面或重开面板后仍可看到结果；若 DSH 在更新中途退出，下次打开会标为「更新未完成，无法确认版本」，不会假装仍在运行。
+
+> 在线更新依赖仓库已推送更高的版本号：正式版通过 GitHub Release 发布，开发版通过 `main` 回退。只改本地源码或只替换磁盘文件不会让其他安装发现新版本。GitHub 未登录请求有频率限制，遇到限流请稍后重试。
 
 ## 0.3.0 修了什么
 
@@ -20,6 +40,7 @@ DSH 0.4 调整了会话存储和工作区接口，0.2.x 的清理插件不再适
 - **侧边栏底部「会话清理」面板**：按工作区查看会话和占用，支持多选、批量删除、未登记日志清理。
 - **统计口径**：`pending` 是尚未被 DSH 认领、可能正被写入的日志；`unreadable` 是解析失败的日志；两者都不自动删除。只有确实未登记且没有 `cwd` 的完整日志才列入未登记清理。
 - 全部使用 DSH 原生组件（Modal / Button / Tooltip / Toast），跟随深浅色主题。
+- **插件内更新**：优先检查 GitHub 正式 Release 并校验 SHA-256；无正式版时回退 `main` 固定 commit。下载并校验本地归档后再交给官方插件管理器，失败自动回滚并保留诊断与备份。
 
 ## 安装 / 更新
 
@@ -39,7 +60,21 @@ https://github.com/695132071/dsh-session-reaper
 dsh plugin --profile desktop add https://codeload.github.com/695132071/dsh-session-reaper/tar.gz/refs/heads/main
 ```
 
-本地开发/自测可在本目录打包后用 `dsh plugin --profile desktop add .\dsh-session-reaper-0.3.0.tgz` 安装。0.3.0 已发布到上述仓库的 `main` 分支，在线地址会直接获取修复版；后续修改源码仍需推送后才会更新 GitHub 上的包。
+本地开发/自测可在本目录打包后用 `dsh plugin --profile desktop add .\dsh-session-reaper-0.4.0.tgz` 安装。0.4.0 的插件内更新优先读取 GitHub 正式 Release；没有更高正式版时回退 `main`；只有把更高版本推送到仓库后，其他安装里的「检查更新」才会看到它。
+
+### 发布一个可在线更新的正式版
+
+1. 把 `package.json`（以及 `lib/client.js` 的 `CLIENT_VERSION`）版本提升为 `X.Y.Z`，推送代码并创建对应 tag `vX.Y.Z`。
+2. 在仓库执行 `npm pack`，得到 `dsh-session-reaper-X.Y.Z.tgz`。
+3. 在 GitHub 创建一个**非 draft、非 prerelease** 的 Release，tag 填 `vX.Y.Z`，上传该 `.tgz` 资产。可选但推荐同时上传 `SHA256SUMS.txt`，其中一行格式为 `<64位 sha256>  dsh-session-reaper-X.Y.Z.tgz`；不上传时 GitHub 在资产上提供的 SHA-256 digest 也会被使用。
+4. 已安装旧版的用户点「检查更新」即可看到正式版。资产名或 URL 不是上述官方格式、缺少 SHA-256 时，更新器会拒绝，不会退而安装其他链接。
+
+### 插件内更新检查失败时
+
+- **没有显示更新按钮 / 已是最新**：确认已有正式 Release 的 tag 版本比当前安装高，或者 `main` 的 `package.json` 版本确实更高且包含 `dsh.bundle`。当前插件源码版本高于远端时也会显示已是最新。
+- **正式版被拒绝**：检查 tag 是否 `vX.Y.Z`、资产是否准确命名并上传到该 Release、资产 URL 是否属于本仓库、`SHA256SUMS.txt` 是否包含该文件的正确校验值。下载后的校验值不匹配或归档结构/版本/仓库身份不符也会明确报错，且不会卸载旧版。
+- **限流 / 超时**：检查面板会显示 GitHub 返回信息，稍后重试即可；不会改动当前插件。
+- **自动恢复失败**：先完全退出 DSH，再在插件管理里重新安装本插件，或手动使用上面提示的备份目录。不要只凭界面上的失败文字判断当前版本；重开面板看到 `runningVersion` 与版本状态后再确认。
 
 ## 使用
 
@@ -51,12 +86,13 @@ dsh plugin --profile desktop add https://codeload.github.com/695132071/dsh-sessi
 ## 验证
 
 ```powershell
-node --test .\test\reaper.test.mjs
+node --test
 node --check .\lib\index.js
 node --check .\lib\client.js
+node --check .\lib\updater.js
 ```
 
-测试仅在系统临时目录模拟 DSH 状态和删除事务，不读取或删除真实会话。它校验插件只经官方入口删除、错误映射、批量父子级联处理、统计口径以及缓存只读策略。
+测试仅在系统临时目录模拟 DSH 状态、删除事务、正式版/正式清单、main 归档和插件更新管理器，不读取或删除真实会话，不访问真实 GitHub，也不触发真实自更新。它校验插件只经官方入口删除、错误映射、批量父子级联处理、统计口径、缓存只读策略，以及正式版优先、官方资产 URL、SHA-256 不匹配拒绝、tar 路径/链接/版本/仓库身份校验、下载校验先于备份卸载、固定 SHA、官方管理器调用顺序、失败回滚、并发保护和中断状态恢复。
 
 ## 已知边界
 
