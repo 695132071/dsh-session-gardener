@@ -13,7 +13,7 @@ import zlib from "node:zlib";
 
 import {
   PACKAGE_NAME,
-  ReaperUpdateError,
+  GardenerUpdateError,
   artifactUrl,
   checkForUpdate,
   compareVersions,
@@ -25,7 +25,7 @@ import {
 } from "../lib/updater.js";
 
 const SHA_A = "a".repeat(40);
-const REPOSITORY_URL = "git+https://github.com/695132071/dsh-session-reaper.git";
+const REPOSITORY_URL = "git+https://github.com/695132071/dsh-session-gardener.git";
 const RELEASE_VERSION = "0.5.0";
 const RELEASE_TAG = "v0.5.0";
 const RELEASE_ASSET = `${PACKAGE_NAME}-${RELEASE_VERSION}.tgz`;
@@ -121,7 +121,7 @@ function releaseFixture({ digest = true, assetUrl, sums = true, body = "正式�
     prerelease: false,
     body,
     published_at: "2027-01-02T03:04:05Z",
-    html_url: `https://github.com/695132071/dsh-session-reaper/releases/tag/${RELEASE_TAG}`,
+    html_url: `https://github.com/695132071/dsh-session-gardener/releases/tag/${RELEASE_TAG}`,
     assets,
   };
 }
@@ -152,17 +152,17 @@ function remoteFetch(overrides = {}, calls = []) {
   const remote = { ...REMOTE, ...overrides };
   const fetchImpl = async (url, init) => {
     calls.push({ url, init });
-    if (url === "https://api.github.com/repos/695132071/dsh-session-reaper/releases?per_page=20") {
+    if (url === "https://api.github.com/repos/695132071/dsh-session-gardener/releases?per_page=20") {
       return jsonResponse(remote.releases ?? []);
     }
-    if (url === "https://api.github.com/repos/695132071/dsh-session-reaper/commits/main") {
+    if (url === "https://api.github.com/repos/695132071/dsh-session-gardener/commits/main") {
       return jsonResponse({
         sha: remote.sha,
-        html_url: `https://github.com/695132071/dsh-session-reaper/commit/${remote.sha}`,
+        html_url: `https://github.com/695132071/dsh-session-gardener/commit/${remote.sha}`,
         commit: { message: remote.message, committer: { date: remote.date } },
       });
     }
-    if (url === `https://api.github.com/repos/695132071/dsh-session-reaper/contents/package.json?ref=${remote.sha}`) {
+    if (url === `https://api.github.com/repos/695132071/dsh-session-gardener/contents/package.json?ref=${remote.sha}`) {
       return jsonResponse({
         name: remote.name || PACKAGE_NAME,
         version: remote.packageVersion || remote.version,
@@ -189,7 +189,7 @@ function remoteFetch(overrides = {}, calls = []) {
 }
 
 function makeEnv(t, version = "0.4.0") {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "reaper-update-"));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "gardener-update-"));
   const home = path.join(root, "home");
   const installedDir = path.join(root, "installed");
   fs.mkdirSync(path.join(installedDir, "lib"), { recursive: true });
@@ -284,11 +284,11 @@ test("检查更新：按 main 的固定 commit 读取 package.json，只提示�
   assert.equal(available.notes, "feat: add plugin self-update");
   assert.equal(available.publishedAt, REMOTE.date);
   assert.equal(available.checkedAt, "2026-12-31T10:00:00.000Z");
-  assert.equal(available.commitUrl, `https://github.com/695132071/dsh-session-reaper/commit/${SHA_A}`);
+  assert.equal(available.commitUrl, `https://github.com/695132071/dsh-session-gardener/commit/${SHA_A}`);
   assert.deepEqual(fetchCalls.map((call) => call.url), [
-    "https://api.github.com/repos/695132071/dsh-session-reaper/releases?per_page=20",
-    "https://api.github.com/repos/695132071/dsh-session-reaper/commits/main",
-    `https://api.github.com/repos/695132071/dsh-session-reaper/contents/package.json?ref=${SHA_A}`,
+    "https://api.github.com/repos/695132071/dsh-session-gardener/releases?per_page=20",
+    "https://api.github.com/repos/695132071/dsh-session-gardener/commits/main",
+    `https://api.github.com/repos/695132071/dsh-session-gardener/contents/package.json?ref=${SHA_A}`,
   ]);
   assert.equal(fetchCalls[1].init.headers["x-github-api-version"], "2022-11-28");
   assert.equal(fetchCalls[1].init.redirect, "follow");
@@ -311,7 +311,7 @@ test("检查更新：远端缺 dsh.bundle、包名不符或版本非法都拒绝
   for (const [overrides] of cases) {
     await assert.rejects(
       () => checkForUpdate({ currentVersion: "0.4.0", fetchImpl: remoteFetch(overrides) }),
-      (error) => error instanceof ReaperUpdateError && error.code === "UPDATE_REMOTE_INVALID",
+      (error) => error instanceof GardenerUpdateError && error.code === "UPDATE_REMOTE_INVALID",
     );
   }
 });
@@ -364,9 +364,9 @@ test("main 更新成功：先下载校验源码快照，再备份并安装本地
     expected: { name: PACKAGE_NAME, version: "0.4.1" },
   });
   assert.deepEqual(fetchCalls.map((call) => call.url), [
-    "https://api.github.com/repos/695132071/dsh-session-reaper/releases?per_page=20",
-    "https://api.github.com/repos/695132071/dsh-session-reaper/commits/main",
-    `https://api.github.com/repos/695132071/dsh-session-reaper/contents/package.json?ref=${SHA_A}`,
+    "https://api.github.com/repos/695132071/dsh-session-gardener/releases?per_page=20",
+    "https://api.github.com/repos/695132071/dsh-session-gardener/commits/main",
+    `https://api.github.com/repos/695132071/dsh-session-gardener/contents/package.json?ref=${SHA_A}`,
     artifactUrl(SHA_A),
   ], "开始更新时必须重新核对远端，再下载同一 commit 的归档");
 
@@ -631,7 +631,7 @@ test("检查更新：优先正式 Release，固定官方资产地址并校验 SH
   assert.equal(info.checkedAt, "2027-01-03T00:00:00.000Z");
   assert.equal(info.commitUrl, null);
   assert.deepEqual(calls.map((call) => call.url), [
-    "https://api.github.com/repos/695132071/dsh-session-reaper/releases?per_page=20",
+    "https://api.github.com/repos/695132071/dsh-session-gardener/releases?per_page=20",
     releaseChecksumsUrl(RELEASE_TAG),
   ]);
   assert.equal(calls.some((call) => call.url.includes("/commits/main")), false, "正式版可用时不应再查询 main");
@@ -653,7 +653,7 @@ test("检查更新：正式版缺清单时可使用 GitHub asset digest；无校
   ]) {
     await assert.rejects(
       () => checkForUpdate({ currentVersion: "0.4.0", fetchImpl: remoteFetch(overrides) }),
-      (error) => error instanceof ReaperUpdateError && error.code === "UPDATE_REMOTE_INVALID" && pattern.test(error.message),
+      (error) => error instanceof GardenerUpdateError && error.code === "UPDATE_REMOTE_INVALID" && pattern.test(error.message),
     );
   }
   // 草稿与预发布不算正式版，继续回退到 main 开发快照。
@@ -682,7 +682,7 @@ test("正式版更新成功：重新核对 tag 与校验值，下载校验后才
   assert.ok(path.resolve(localArchive).startsWith(path.resolve(env.home, PACKAGE_NAME, "updates", "downloads")));
   assert.equal(sha256(fs.readFileSync(localArchive)), RELEASE_SHA);
   assert.deepEqual(fetchCalls.map((call) => call.url), [
-    "https://api.github.com/repos/695132071/dsh-session-reaper/releases?per_page=20",
+    "https://api.github.com/repos/695132071/dsh-session-gardener/releases?per_page=20",
     releaseChecksumsUrl(RELEASE_TAG),
     releaseAssetUrl(RELEASE_TAG, RELEASE_ASSET),
   ]);
@@ -746,7 +746,7 @@ test("归档校验：拒绝根目录外条目、路径穿越、链接条目、�
   ]) {
     assert.throws(
       () => validate(archive),
-      (error) => error instanceof ReaperUpdateError && error.code === "UPDATE_ARCHIVE_INVALID" && pattern.test(error.message),
+      (error) => error instanceof GardenerUpdateError && error.code === "UPDATE_ARCHIVE_INVALID" && pattern.test(error.message),
     );
   }
   // main 归档的根目录必须恰好是 <repo>-<commit>，不能拿别的 SHA 的归档顶替。
@@ -761,20 +761,20 @@ test("源码契约：更新只走官方插件页，清理弹窗不再带自更�
   const pkg = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"));
   const client = fs.readFileSync(new URL("../lib/client.js", import.meta.url), "utf8");
   const backend = fs.readFileSync(new URL("../lib/index.js", import.meta.url), "utf8");
-  assert.equal(pkg.version, "0.5.2");
+  assert.equal(pkg.version, "0.6.0");
   assert.match(pkg.description, /官方插件页/);
   assert.doesNotMatch(pkg.description, /插件内更新/);
   assert.match(client, /request\.confirmLabel \|\| "永久删除"/);
-  assert.doesNotMatch(client, /检查更新|updateCheck|updateStart|updateStatus|CLIENT_VERSION|dsh-reaper-wide/);
+  assert.doesNotMatch(client, /检查更新|updateCheck|updateStart|updateStatus|CLIENT_VERSION|dsh-gardener-wide/);
   assert.equal(client.includes("headless: true"), true);
-  assert.equal(client.includes("dsh-reaper-panel-closing"), true);
-  assert.equal(client.includes("dsh-reaper-spinner"), true);
+  assert.equal(client.includes("dsh-gardener-panel-closing"), true);
+  assert.equal(client.includes("dsh-gardener-spinner"), true);
   // 热更新时旧样式节点还在；必须刷新内容，不能仅凭 id 存在就跳过注入。
   assert.doesNotMatch(client, /if \(document\.getElementById\(STYLE_ID\)\) return;/);
   assert.match(client, /if \(el\.textContent !== css\) el\.textContent = css;/);
   assert.match(client, /height:min\(720px,calc\(100dvh - 48px\)\)!important/);
   // 官方 Button 的 .button 也会声明 justify-content:center；展开态必须压过它。
-  assert.match(client, /\.dsh-reaper-trigger-wide\{width:100%!important;justify-content:flex-start!important;text-align:left!important;\}/);
+  assert.match(client, /\.dsh-gardener-trigger-wide\{width:100%!important;justify-content:flex-start!important;text-align:left!important;\}/);
   assert.match(backend, /installManagerAdapter\(ctx\.get\("pluginManager"\)/);
   assert.match(backend, /import \{ installManagerAdapter \} from "\.\/manager-adapter\.js"/);
   assert.equal(pkg.repository.url, REPOSITORY_URL);

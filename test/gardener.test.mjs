@@ -1,5 +1,5 @@
 /**
- * dsh-session-reaper 0.3.0 回归测试（DSH 0.4 官方删除事务）。
+ * dsh-session-gardener 0.3.0 回归测试（DSH 0.4 官方删除事务）。
  *
  * 只在系统临时目录创建假会话；workspaceRegistry 是可控替身，用来断言插件
  * 只调 deleteSession，不自行停活、摘账本、rm 日志，也不在线强删投影缓存。
@@ -21,7 +21,7 @@ import {
 } from "../lib/index.js";
 
 function makeHome(t) {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), "reaper-"));
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "gardener-"));
   const previous = process.env.DSH_HOME;
   process.env.DSH_HOME = home;
   t.after(() => {
@@ -371,14 +371,75 @@ test("统计按 workspace.id 和可见 sessionIds 归属；损坏日志标为无
   assert.equal(rows.get("sess-hidden").orphan, true);
   assert.equal(rows.get("pending").pendingAdoption, true);
   assert.equal(rows.get("pending").orphan, false);
+  assert.equal(rows.get("pending").deleteBlocked, true);
+  assert.equal(rows.get("pending").deleteBlockedCode, "PENDING_ADOPTION");
+  assert.match(rows.get("pending").deleteBlockedMessage, /自动收养/);
   assert.equal(rows.get("bad").unreadable, true);
   assert.equal(rows.get("bad").orphan, false, "解析失败的日志不得被猜成可删孤儿");
+  assert.equal(rows.get("bad").deleteBlocked, true);
+  assert.equal(rows.get("bad").deleteBlockedCode, "UNREADABLE");
+  assert.equal(rows.get("sess-a").deleteBlocked, false);
   assert.equal(stats.totals.count, 5);
   assert.equal(stats.totals.orphanCount, 1);
   assert.equal(stats.totals.pendingCount, 1);
   assert.equal(stats.totals.unreadableCount, 1);
   assert.equal(stats.totals.cacheCount, 1);
   assert.equal(stats.orphanCaches[0].sessionId, "ghost-cache");
+});
+
+test("仍在主会话下的子代理提前禁删，不再显示成待收养或未登记", async (t) => {
+  const home = makeHome(t);
+  writeSession(home, "ws-a", "root", { type: "session", id: "root" });
+  writeSession(home, "ws-a", "child", {
+    type: "session",
+    id: "child",
+    origin: "subagent",
+    parentSession: "root",
+    delegationDepth: 1,
+    cwd: "D:\\fake",
+  });
+  writeSession(home, "ws-a", "lost-child", {
+    type: "session",
+    id: "lost-child",
+    origin: "subagent",
+    parentSession: "missing-root",
+    delegationDepth: 1,
+    cwd: "D:\\fake",
+  });
+  const registry = {
+    list: () => [{
+      id: "ws-a",
+      title: "工作区 A",
+      sessionIds: ["root"],
+    }],
+    archivedSessionIds: [],
+    pinnedSessionIds: [],
+  };
+
+  const stats = await buildStats(ctxOf(registry));
+  const rows = new Map(stats.sessions.map((row) => [row.sessionId, row]));
+  const child = rows.get("child");
+  const lost = rows.get("lost-child");
+
+  assert.equal(child.origin, "subagent");
+  assert.equal(child.parentSession, "root");
+  assert.equal(child.parentExists, true);
+  assert.equal(child.protectedChild, true);
+  assert.equal(child.pendingAdoption, false, "有现存父会话的子代理不能归进待收养栏");
+  assert.equal(child.orphan, false);
+  assert.equal(child.deleteBlocked, true);
+  assert.equal(child.deleteBlockedCode, "SUBAGENT_HAS_PARENT");
+  assert.match(child.deleteBlockedMessage, /删除它的主会话/);
+
+  assert.equal(lost.parentExists, false);
+  assert.equal(lost.protectedChild, false);
+  assert.equal(lost.pendingAdoption, true, "父会话已不存在的未记账子代理回到正常收养路径");
+  assert.equal(lost.deleteBlockedCode, "PENDING_ADOPTION");
+
+  assert.equal(stats.totals.protectedCount, 1);
+  assert.equal(stats.totals.protectedBytes, child.bytes);
+  assert.equal(stats.totals.pendingCount, 1);
+  assert.equal(stats.totals.orphanCount, 0);
 });
 
 test("投影缓存只读统计；在线强删接口明确拒绝", async (t) => {
@@ -399,6 +460,14 @@ test("前后端源码不再保留旧式强删、两段式 force 或按 path 分�
   const backend = fs.readFileSync(new URL("../lib/index.js", import.meta.url), "utf8");
   assert.match(client, /groupTitle\(workspaceByKey\.get\(groupKey\)\)/);
   assert.match(client, /row\.unreadable/);
+  assert.match(client, /if \(!workspace\) return "未分组"/);
+  assert.match(client, /className: "dsh-gardener-panel-overview"/);
+  assert.match(client, /overviewNode,\s*h\("div", \{ key: "scroll", className: "dsh-gardener-panel-scroll" \}, listContent\)/);
+  assert.match(client, /blockedMessage\(row\) === null/);
+  assert.match(client, /row\.deleteBlockedMessage/);
+  assert.match(client, /className: rowDeleting \? "dsh-gardener-row-deleting" : undefined/);
+  assert.match(client, /Array\.isArray\(deleting\.ids\)/);
+  assert.doesNotMatch(client, /busy \? "读取中…" : "没有会话"/);
   assert.doesNotMatch(client, /titleByPath|rankByPath|onClick:\s*purgeCaches|SESSION_ACTIVE|force:\s*true/);
   assert.match(backend, /await registry\.deleteSession\(sessionId\)/);
   assert.doesNotMatch(backend, /removeTarget|\.rm\(|fsp\.unlink|registry\.archiveSession\(|detachSession\(/);

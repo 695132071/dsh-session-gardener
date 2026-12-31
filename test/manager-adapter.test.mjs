@@ -9,7 +9,7 @@ import {
 import { PACKAGE_NAME } from "../lib/updater.js";
 
 const SHA = "a".repeat(40);
-const RECORD_KEY = Symbol.for("dsh-session-reaper.manager-adapter.v1");
+const RECORD_KEY = Symbol.for("dsh-session-gardener.manager-adapter.v1");
 
 function ourBundle(overrides = {}) {
   return {
@@ -198,7 +198,7 @@ test("updateBundle：目标校验不通过时不启动安装、不发更新事�
   const noBundle = managerFixture([]);
   installManagerAdapter(noBundle, service);
   const missing = await noBundle.updateBundle(PACKAGE_NAME, "0.6.0", { requestId: "g" });
-  assert.match(missing.result.error.diagnostic, /没有可更新的会话清理插件/);
+  assert.match(missing.result.error.diagnostic, /没有可更新的会话整理插件/);
   assert.equal(service.calls.filter((call) => call.method === "start").length, 0);
   dispose();
 });
