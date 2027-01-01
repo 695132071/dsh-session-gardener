@@ -521,18 +521,27 @@ test("会话面板契约：折叠动画、顶部操作条、级联确认与删�
   assert.match(client, /className: "dsh-gardener-btn-soft"/);
   assert.match(client, /loadingToolbar = renderToolbar\(\{/);
 
-  // 全部展开/收起共用一个上下箭头按钮；全部选中/取消全选共用一个带图标的定宽按钮。
+  // 全选按钮用真正的方形多选框字形，并按“未选/部分选中/全选”切换；按钮仍等差宽。
   assert.match(client, /selectLabel: allSelectableSelected \? "取消全选" : "全部选中"/);
-  assert.match(client, /selectIcon: allSelectableSelected \? DeselectAllIcon : SelectAllIcon/);
+  assert.match(client, /selectionState: allSelectableSelected \? "checked" : \(selectedRows\.length > 0 \? "mixed" : "none"\)/);
   assert.ok(client.includes("selectLabel: \"全部选中\""));
-  assert.ok(client.includes("selectIcon: SelectAllIcon"));
-  assert.match(client, /icon: controls\.selectIcon \? h\(controls\.selectIcon, \{ size: 14 \}\) : undefined/);
+  assert.ok(client.includes("selectionState: \"none\""));
+  assert.match(client, /icon: checkboxGlyph\(controls\.selectionState \|\| "none"\)/);
+  assert.equal((client.match(/checkboxGlyph\(/g) || []).length, 2);
+  assert.ok(client.includes(".dsh-gardener-checkbox-glyph{box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;"));
+  assert.ok(client.includes(".dsh-gardener-checkbox-glyph.is-mixed::after{content:'';display:block;width:8px;height:2px;border-radius:1px;background:currentColor;}"));
   assert.ok(client.includes(".dsh-gardener-btn-select{box-sizing:border-box;flex:0 0 108px!important;width:108px!important;min-width:108px!important;"));
   assert.ok(client.includes("className: \"dsh-gardener-btn-soft dsh-gardener-btn-select\""));
   assert.match(client, /selectDisabled: actionsLocked \|\| selectableRows\.length === 0/);
+  // 全部展开/收起复用同一枚向下箭头，并随状态翻转；不是拿两枚静态箭头互换。
   assert.match(client, /expandLabel: allExpanded \? "全部收起" : "全部展开"/);
-  assert.equal(client.includes("expandIcon: ChevronsUpDownIcon"), true);
-  assert.equal((client.match(/expandIcon: ChevronsUpDownIcon/g) || []).length, 2);
+  assert.ok(client.includes("expandExpanded: false"));
+  assert.ok(client.includes("expandExpanded: allExpanded"));
+  assert.match(client, /icon: expandGlyph\(Boolean\(controls\.expandExpanded\)\)/);
+  assert.equal((client.match(/expandGlyph\(/g) || []).length, 2);
+  assert.ok(client.includes(".dsh-gardener-expand-glyph{display:inline-flex;align-items:center;justify-content:center;transform:rotate(0deg);"));
+  assert.ok(client.includes("transition:transform 220ms cubic-bezier(.2,.7,.3,1);"));
+  assert.ok(client.includes(".dsh-gardener-expand-glyph.is-expanded{transform:rotate(180deg);}"));
   assert.match(client, /expandDisabled: actionsLocked \|\| groupKeys\.length === 0/);
   assert.match(client, /onToggleExpand: \(\) => setAllGroups\(allExpanded\)/);
   assert.match(client, /const selectedRows = selectableRows\.filter\(\(row\) => selected\[row\.sessionId\]\)/);
@@ -566,17 +575,31 @@ test("会话面板契约：折叠动画、顶部操作条、级联确认与删�
   assert.match(client, /const skeletonGroups = \[3, 2, 1\]/);
   assert.equal((client.match(/正在读取会话列表…/g) || []).length, 1);
 
-  // 所有 loading 都用官方 StateDot 的持续转动动画；刷新保留列表且不再额外画进度条。
+  // loading 回归 0.6.2 的自绘圆环；刷新保留列表且不再额外画进度条。
   assert.match(client, /className: refreshStatus \? "dsh-gardener-btn-busy" : undefined/);
-  assert.ok(client.includes("const StateDot = primitives ? primitives.StateDot : null;"));
-  assert.match(client, /return h\(StateDot, \{[\s\S]*?state: "ongoing",[\s\S]*?size: size \|\| 14,/);
-  assert.equal((client.match(/loadingDot\(/g) || []).length, 5);
-  assert.equal(client.includes("dsh-gardener-spinner"), false);
+  assert.ok(client.includes('className: `dsh-gardener-spinner${small ? " dsh-gardener-spinner-sm" : ""}`'));
+  assert.equal((client.match(/loadingSpinner\(/g) || []).length, 5);
+  assert.equal(client.includes("StateDot"), false);
+  assert.equal(client.includes("loadingDot"), false);
+  assert.equal(client.includes("IconChecklistOutlineRegular"), false);
+  assert.equal(client.includes("IconCheckCircleFillRegular"), false);
+  assert.equal(client.includes("IconChevronsUpDownOutlineRegular"), false);
+  assert.ok(client.includes(".dsh-gardener-spinner{box-sizing:border-box;width:24px;height:24px;flex:none;border-radius:50%;"));
+  assert.ok(client.includes("border:2px solid var(--dsw-alias-border-l4);border-top-color:var(--dsw-alias-label-secondary);"));
+  assert.ok(client.includes("animation:dsh-gardener-spin 760ms linear infinite;}"));
+  assert.ok(client.includes(".dsh-gardener-spinner-sm{width:14px;height:14px;}"));
+  assert.ok(client.includes("@keyframes dsh-gardener-spin{to{transform:rotate(360deg)}}"));
+  assert.ok(client.includes(".dsh-gardener-spinner{animation-duration:1.6s;}"));
   assert.equal(client.includes("dsh-gardener-progress"), false);
   assert.equal(client.includes("dsh-gardener-skeleton-pulse"), false);
   assert.equal(client.includes("refreshProgress"), false);
-  assert.ok(client.includes(".dsh-gardener-dot-inherit{color:currentColor!important;}"));
+  assert.equal(client.includes("dsh-gardener-dot-inherit"), false);
   assert.ok(client.includes(".dsh-gardener-btn-busy:disabled{opacity:.82!important;}"));
+  // 三态字形使用宿主 CheckIcon 与官方复选框色板，避免另画一套勾形。
+  assert.ok(client.includes("const CheckIcon = primitives ? primitives.IconCheckOutlineRegular : null;"));
+  assert.match(client, /checked && CheckIcon \? h\(CheckIcon, \{ size: 12 \}\) : null/);
+  assert.ok(client.includes("color:var(--dsw-alias-label-primary-foreground);"));
+  assert.ok(client.includes("border:.5px solid var(--dsw-alias-border-l4);border-radius:var(--dsw-radius-xs);"));
   assert.match(client, /if \(!keepError\) setError\(null\);\s*\/\/|if \(!keepError\) setError\(null\);\s*try \{/);
 
   // 受保护子会话可选、可删，但实际删除入口必须是顶层父会话，并明确确认级联范围。

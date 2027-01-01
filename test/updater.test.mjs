@@ -761,7 +761,7 @@ test("源码契约：更新只走官方插件页，清理弹窗不再带自更�
   const pkg = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"));
   const client = fs.readFileSync(new URL("../lib/client.js", import.meta.url), "utf8");
   const backend = fs.readFileSync(new URL("../lib/index.js", import.meta.url), "utf8");
-  assert.equal(pkg.version, "0.6.6");
+  assert.equal(pkg.version, "0.6.7");
   assert.equal(pkg.bin["dsh-session-gardener"], "bin/dsh-session-gardener.mjs");
   assert.equal(pkg.files.includes("bin"), true);
   assert.match(pkg.description, /官方插件页/);
@@ -770,8 +770,8 @@ test("源码契约：更新只走官方插件页，清理弹窗不再带自更�
   assert.doesNotMatch(client, /检查更新|updateCheck|updateStart|updateStatus|CLIENT_VERSION|dsh-gardener-wide/);
   assert.equal(client.includes("headless: true"), true);
   assert.equal(client.includes("dsh-gardener-panel-closing"), true);
-  assert.equal(client.includes("const StateDot = primitives ? primitives.StateDot : null;"), true);
-  assert.equal(client.includes("dsh-gardener-spinner"), false);
+  assert.equal(client.includes("StateDot"), false);
+  assert.equal(client.includes("dsh-gardener-spinner"), true);
   // 热更新时旧样式节点还在；必须刷新内容，不能仅凭 id 存在就跳过注入。
   assert.doesNotMatch(client, /if \(document\.getElementById\(STYLE_ID\)\) return;/);
   assert.match(client, /if \(el\.textContent !== css\) el\.textContent = css;/);
