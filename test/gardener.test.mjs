@@ -492,7 +492,7 @@ test("前后端源码不再保留旧式强删、两段式 force 或按 path 分�
   assert.match(client, /className: "dsh-gardener-panel-overview"/);
   assert.match(
     client,
-    /overviewNode,\s*listTools,\s*refreshProgress,\s*h\("div", \{ key: "scroll", className: "dsh-gardener-panel-scroll" \}, listContent\),\s*busyMask/,
+    /overviewNode,\s*listTools,\s*h\("div", \{ key: "scroll", className: "dsh-gardener-panel-scroll" \}, listContent\),\s*busyMask/,
   );
   assert.match(client, /blockedMessage\(row\) === null/);
   assert.match(client, /row\.deleteBlockedMessage/);
@@ -521,13 +521,18 @@ test("会话面板契约：折叠动画、顶部操作条、级联确认与删�
   assert.match(client, /className: "dsh-gardener-btn-soft"/);
   assert.match(client, /loadingToolbar = renderToolbar\(\{/);
 
-  // 全部展开/收起共用一个切换按钮；全选会话/取消全选共用一个全局切换按钮，两个文案同为四字。
-  assert.match(client, /selectLabel: allSelectableSelected \? "取消全选" : "全选会话"/);
-  assert.ok(client.includes(".dsh-gardener-btn-select{min-width:96px;}"));
-  assert.ok(client.includes("selectLabel: \"全选会话\""));
+  // 全部展开/收起共用一个上下箭头按钮；全部选中/取消全选共用一个带图标的定宽按钮。
+  assert.match(client, /selectLabel: allSelectableSelected \? "取消全选" : "全部选中"/);
+  assert.match(client, /selectIcon: allSelectableSelected \? DeselectAllIcon : SelectAllIcon/);
+  assert.ok(client.includes("selectLabel: \"全部选中\""));
+  assert.ok(client.includes("selectIcon: SelectAllIcon"));
+  assert.match(client, /icon: controls\.selectIcon \? h\(controls\.selectIcon, \{ size: 14 \}\) : undefined/);
+  assert.ok(client.includes(".dsh-gardener-btn-select{box-sizing:border-box;flex:0 0 108px!important;width:108px!important;min-width:108px!important;"));
   assert.ok(client.includes("className: \"dsh-gardener-btn-soft dsh-gardener-btn-select\""));
   assert.match(client, /selectDisabled: actionsLocked \|\| selectableRows\.length === 0/);
   assert.match(client, /expandLabel: allExpanded \? "全部收起" : "全部展开"/);
+  assert.equal(client.includes("expandIcon: ChevronsUpDownIcon"), true);
+  assert.equal((client.match(/expandIcon: ChevronsUpDownIcon/g) || []).length, 2);
   assert.match(client, /expandDisabled: actionsLocked \|\| groupKeys\.length === 0/);
   assert.match(client, /onToggleExpand: \(\) => setAllGroups\(allExpanded\)/);
   assert.match(client, /const selectedRows = selectableRows\.filter\(\(row\) => selected\[row\.sessionId\]\)/);
@@ -547,19 +552,30 @@ test("会话面板契约：折叠动画、顶部操作条、级联确认与删�
   assert.ok(client.includes("`${groupKeys.length} 个分组 · ${totals.count} 个会话 · 共 ${fmtBytes(totals.bytes)}`"));
   assert.doesNotMatch(client, /dsh-gardener-list-tools-summary/);
 
-  // 首次读取用官方骨架 token 的呼吸骨架屏，不再只剩大片空白和一个居中转圈。
-  assert.ok(client.includes("background:var(--dsw-alias-bg-skeleton,var(--dsw-alias-interactive-bg-hover));"));
-  assert.ok(client.includes("@keyframes dsh-gardener-skeleton-pulse{0%,100%{opacity:1}45%{opacity:.45}}"));
+  // 首次读取：顶部概览骨架固定在滚动区外，表头与会话行骨架在滚动区，全部带扫光动画。
+  assert.ok(client.includes("background-color:var(--dsw-alias-bg-skeleton,var(--dsw-alias-interactive-bg-hover));"));
+  assert.ok(client.includes("background-image:linear-gradient(100deg,transparent 20%,color-mix(in srgb,var(--dsw-alias-label-primary) 8%,transparent) 42%,transparent 64%);"));
+  assert.ok(client.includes("@keyframes dsh-gardener-skeleton-shimmer{from{background-position:100% 0}to{background-position:0% 0}}"));
+  assert.match(client, /className: "dsh-gardener-panel-overview dsh-gardener-skeleton-overview"/);
+  assert.match(client, /header,\s*loadingOverview,\s*loadingToolbar,\s*h\("div", \{ key: "scroll", className: "dsh-gardener-panel-scroll" \}, loading\),/);
+  assert.match(client, /className: "dsh-gardener-skeleton-table"/);
+  assert.match(client, /className: "dsh-gardener-skeleton-thead"/);
+  assert.match(client, /className: "dsh-gardener-skeleton-actions"/);
   assert.match(client, /className: "dsh-gardener-skeleton"/);
   assert.match(client, /"aria-label": "正在读取会话列表…"/);
   assert.match(client, /const skeletonGroups = \[3, 2, 1\]/);
   assert.equal((client.match(/正在读取会话列表…/g) || []).length, 1);
 
-  // 有数据时刷新保留列表，但刷新按钮必须有清晰的旋转动画，列表上方另有动态进度条。
+  // 所有 loading 都用官方 StateDot 的持续转动动画；刷新保留列表且不再额外画进度条。
   assert.match(client, /className: refreshStatus \? "dsh-gardener-btn-busy" : undefined/);
-  assert.match(client, /className: "dsh-gardener-progress"/);
-  assert.ok(client.includes("animation:dsh-gardener-progress 1.05s cubic-bezier(.4,0,.2,1) infinite;"));
-  assert.ok(client.includes(".dsh-gardener-button-loading .dsh-gardener-spinner{border-color:color-mix(in srgb,currentColor 28%,transparent);border-top-color:currentColor;}"));
+  assert.ok(client.includes("const StateDot = primitives ? primitives.StateDot : null;"));
+  assert.match(client, /return h\(StateDot, \{[\s\S]*?state: "ongoing",[\s\S]*?size: size \|\| 14,/);
+  assert.equal((client.match(/loadingDot\(/g) || []).length, 5);
+  assert.equal(client.includes("dsh-gardener-spinner"), false);
+  assert.equal(client.includes("dsh-gardener-progress"), false);
+  assert.equal(client.includes("dsh-gardener-skeleton-pulse"), false);
+  assert.equal(client.includes("refreshProgress"), false);
+  assert.ok(client.includes(".dsh-gardener-dot-inherit{color:currentColor!important;}"));
   assert.ok(client.includes(".dsh-gardener-btn-busy:disabled{opacity:.82!important;}"));
   assert.match(client, /if \(!keepError\) setError\(null\);\s*\/\/|if \(!keepError\) setError\(null\);\s*try \{/);
 
