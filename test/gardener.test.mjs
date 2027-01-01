@@ -492,7 +492,7 @@ test("前后端源码不再保留旧式强删、两段式 force 或按 path 分�
   assert.match(client, /className: "dsh-gardener-panel-overview"/);
   assert.match(
     client,
-    /overviewNode,\s*listTools,\s*h\("div", \{ key: "scroll", className: "dsh-gardener-panel-scroll" \}, listContent\),\s*busyMask/,
+    /overviewNode,\s*listTools,\s*refreshProgress,\s*h\("div", \{ key: "scroll", className: "dsh-gardener-panel-scroll" \}, listContent\),\s*busyMask/,
   );
   assert.match(client, /blockedMessage\(row\) === null/);
   assert.match(client, /row\.deleteBlockedMessage/);
@@ -521,8 +521,11 @@ test("会话面板契约：折叠动画、顶部操作条、级联确认与删�
   assert.match(client, /className: "dsh-gardener-btn-soft"/);
   assert.match(client, /loadingToolbar = renderToolbar\(\{/);
 
-  // 全部展开/收起共用一个切换按钮；全选/取消全选共用一个全局切换按钮。
-  assert.match(client, /selectLabel: allSelectableSelected \? "取消全选" : "全选"/);
+  // 全部展开/收起共用一个切换按钮；全选会话/取消全选共用一个全局切换按钮，两个文案同为四字。
+  assert.match(client, /selectLabel: allSelectableSelected \? "取消全选" : "全选会话"/);
+  assert.ok(client.includes(".dsh-gardener-btn-select{min-width:96px;}"));
+  assert.ok(client.includes("selectLabel: \"全选会话\""));
+  assert.ok(client.includes("className: \"dsh-gardener-btn-soft dsh-gardener-btn-select\""));
   assert.match(client, /selectDisabled: actionsLocked \|\| selectableRows\.length === 0/);
   assert.match(client, /expandLabel: allExpanded \? "全部收起" : "全部展开"/);
   assert.match(client, /expandDisabled: actionsLocked \|\| groupKeys\.length === 0/);
@@ -540,9 +543,25 @@ test("会话面板契约：折叠动画、顶部操作条、级联确认与删�
   );
   assert.match(client, /deleteDisabled: actionsLocked \|\| selectedIds\.length === 0/);
 
-  // 分组数量并入会话/大小同一行统计，不再单独占工具条左侧。
-  assert.ok(client.includes("`${totals.count} 个会话 · ${groupKeys.length} 个分组 · 共 ${fmtBytes(totals.bytes)}`"));
+  // 分组数量并入汇总行并排在会话数、大小之前，不再单独占工具条左侧。
+  assert.ok(client.includes("`${groupKeys.length} 个分组 · ${totals.count} 个会话 · 共 ${fmtBytes(totals.bytes)}`"));
   assert.doesNotMatch(client, /dsh-gardener-list-tools-summary/);
+
+  // 首次读取用官方骨架 token 的呼吸骨架屏，不再只剩大片空白和一个居中转圈。
+  assert.ok(client.includes("background:var(--dsw-alias-bg-skeleton,var(--dsw-alias-interactive-bg-hover));"));
+  assert.ok(client.includes("@keyframes dsh-gardener-skeleton-pulse{0%,100%{opacity:1}45%{opacity:.45}}"));
+  assert.match(client, /className: "dsh-gardener-skeleton"/);
+  assert.match(client, /"aria-label": "正在读取会话列表…"/);
+  assert.match(client, /const skeletonGroups = \[3, 2, 1\]/);
+  assert.equal((client.match(/正在读取会话列表…/g) || []).length, 1);
+
+  // 有数据时刷新保留列表，但刷新按钮必须有清晰的旋转动画，列表上方另有动态进度条。
+  assert.match(client, /className: refreshStatus \? "dsh-gardener-btn-busy" : undefined/);
+  assert.match(client, /className: "dsh-gardener-progress"/);
+  assert.ok(client.includes("animation:dsh-gardener-progress 1.05s cubic-bezier(.4,0,.2,1) infinite;"));
+  assert.ok(client.includes(".dsh-gardener-button-loading .dsh-gardener-spinner{border-color:color-mix(in srgb,currentColor 28%,transparent);border-top-color:currentColor;}"));
+  assert.ok(client.includes(".dsh-gardener-btn-busy:disabled{opacity:.82!important;}"));
+  assert.match(client, /if \(!keepError\) setError\(null\);\s*\/\/|if \(!keepError\) setError\(null\);\s*try \{/);
 
   // 受保护子会话可选、可删，但实际删除入口必须是顶层父会话，并明确确认级联范围。
   assert.match(client, /const cascadeForRow = \(row\) =>/);

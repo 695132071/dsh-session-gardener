@@ -761,7 +761,7 @@ test("源码契约：更新只走官方插件页，清理弹窗不再带自更�
   const pkg = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"));
   const client = fs.readFileSync(new URL("../lib/client.js", import.meta.url), "utf8");
   const backend = fs.readFileSync(new URL("../lib/index.js", import.meta.url), "utf8");
-  assert.equal(pkg.version, "0.6.4");
+  assert.equal(pkg.version, "0.6.5");
   assert.equal(pkg.bin["dsh-session-gardener"], "bin/dsh-session-gardener.mjs");
   assert.equal(pkg.files.includes("bin"), true);
   assert.match(pkg.description, /官方插件页/);
