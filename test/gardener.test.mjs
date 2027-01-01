@@ -492,7 +492,7 @@ test("前后端源码不再保留旧式强删、两段式 force 或按 path 分�
   assert.match(client, /className: "dsh-gardener-panel-overview"/);
   assert.match(
     client,
-    /overviewNode,\s*listTools,\s*h\("div", \{ key: "scroll", className: "dsh-gardener-panel-scroll" \}, listContent\),\s*renderFooter\(selectionActions\),\s*busyMask/,
+    /overviewNode,\s*listTools,\s*h\("div", \{ key: "scroll", className: "dsh-gardener-panel-scroll" \}, listContent\),\s*busyMask/,
   );
   assert.match(client, /blockedMessage\(row\) === null/);
   assert.match(client, /row\.deleteBlockedMessage/);
@@ -504,7 +504,7 @@ test("前后端源码不再保留旧式强删、两段式 force 或按 path 分�
   assert.doesNotMatch(backend, /removeTarget|\.rm\(|fsp\.unlink|registry\.archiveSession\(|detachSession\(/);
 });
 
-test("会话面板契约：折叠动画、底栏选择操作、级联确认与删除遮罩", () => {
+test("会话面板契约：折叠动画、顶部操作条、级联确认与删除遮罩", () => {
   const client = fs.readFileSync(new URL("../lib/client.js", import.meta.url), "utf8");
 
   // 分组是整行按钮 + 唯一 chevron，动画写在 grid-template-rows 上，不再用“已展开”文字标签。
@@ -515,15 +515,34 @@ test("会话面板契约：折叠动画、底栏选择操作、级联确认与�
   assert.match(client, /inert: isCollapsed \|\| undefined/);
   assert.doesNotMatch(client, /dsh-gardener-group-state/);
 
-  // 顶部固定：展开/收起工具条在滚动区外；选择操作在固定底栏，不再挤 overview。
+  // 顶部固定：展开/收起/全选/删除/刷新都在滚动区外的一排工具条里。
   assert.match(client, /className: "dsh-gardener-list-tools"/);
-  assert.match(client, /"全部展开"/);
-  assert.match(client, /"全部收起"/);
+  assert.match(client, /className: "dsh-gardener-list-tools-end"/);
   assert.match(client, /className: "dsh-gardener-btn-soft"/);
-  assert.match(client, /className: "dsh-gardener-foot-side"/);
-  assert.match(client, /"删除选中"/);
-  assert.match(client, /"取消选择"/);
-  assert.match(client, /renderFooter\(selectionActions\)/);
+  assert.match(client, /loadingToolbar = renderToolbar\(\{/);
+
+  // 全部展开/收起共用一个切换按钮；全选/取消全选共用一个全局切换按钮。
+  assert.match(client, /selectLabel: allSelectableSelected \? "取消全选" : "全选"/);
+  assert.match(client, /selectDisabled: actionsLocked \|\| selectableRows\.length === 0/);
+  assert.match(client, /expandLabel: allExpanded \? "全部收起" : "全部展开"/);
+  assert.match(client, /expandDisabled: actionsLocked \|\| groupKeys\.length === 0/);
+  assert.match(client, /onToggleExpand: \(\) => setAllGroups\(allExpanded\)/);
+  assert.match(client, /const selectedRows = selectableRows\.filter\(\(row\) => selected\[row\.sessionId\]\)/);
+  assert.match(client, /const allSelectableSelected = selectableRows\.length > 0/);
+  assert.match(client, /const toggleAllSessions = \(\) =>/);
+  assert.match(client, /if \(allSelectableSelected\) return \{\};/);
+
+  // 底部操作栏整体移除；删除按钮常驻顶栏，没有选择时禁用，有选择时带上已选数量。
+  assert.doesNotMatch(client, /renderFooter|dsh-gardener-panel-foot|dsh-gardener-foot-|selectionActions|"取消选择"/);
+  assert.match(
+    client,
+    /deleteLabel: selectedIds\.length > 0 \? `删除选中 \(\$\{selectedIds\.length\}\)` : "删除选中"/,
+  );
+  assert.match(client, /deleteDisabled: actionsLocked \|\| selectedIds\.length === 0/);
+
+  // 分组数量并入会话/大小同一行统计，不再单独占工具条左侧。
+  assert.ok(client.includes("`${totals.count} 个会话 · ${groupKeys.length} 个分组 · 共 ${fmtBytes(totals.bytes)}`"));
+  assert.doesNotMatch(client, /dsh-gardener-list-tools-summary/);
 
   // 受保护子会话可选、可删，但实际删除入口必须是顶层父会话，并明确确认级联范围。
   assert.match(client, /const cascadeForRow = \(row\) =>/);
