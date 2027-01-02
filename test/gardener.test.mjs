@@ -519,13 +519,21 @@ test("会话面板契约：折叠动画、顶部操作条、级联确认与删�
   assert.match(client, /className: "dsh-gardener-list-tools"/);
   assert.match(client, /className: "dsh-gardener-list-tools-end"/);
   assert.match(client, /className: "dsh-gardener-btn-soft"/);
-  assert.match(client, /loadingToolbar = renderToolbar\(\{/);
+  assert.ok(client.includes("const loadingToolbar = h("));
+  assert.ok(client.includes('className: "dsh-gardener-list-tools dsh-gardener-skeleton-toolbar"'));
+  for (const modifier of ["is-select", "is-expand", "is-delete", "is-refresh"]) {
+    assert.ok(client.includes(`dsh-gardener-skeleton-button ${modifier}`));
+  }
+  const loadingToolbarStart = client.indexOf("const loadingToolbar = h(");
+  const loadingMaskStart = client.indexOf("const loadingMask = error");
+  assert.ok(loadingToolbarStart > 0 && loadingMaskStart > loadingToolbarStart);
+  const loadingToolbarBlock = client.slice(loadingToolbarStart, loadingMaskStart);
+  assert.equal(loadingToolbarBlock.includes("Button"), false);
+  assert.equal(loadingToolbarBlock.includes("renderToolbar"), false);
 
   // 全选按钮用真正的方形多选框字形，并按“未选/部分选中/全选”切换；按钮仍等差宽。
   assert.match(client, /selectLabel: allSelectableSelected \? "取消全选" : "全部选中"/);
   assert.match(client, /selectionState: allSelectableSelected \? "checked" : \(selectedRows\.length > 0 \? "mixed" : "none"\)/);
-  assert.ok(client.includes("selectLabel: \"全部选中\""));
-  assert.ok(client.includes("selectionState: \"none\""));
   assert.match(client, /icon: checkboxGlyph\(controls\.selectionState \|\| "none"\)/);
   assert.equal((client.match(/checkboxGlyph\(/g) || []).length, 2);
   assert.ok(client.includes(".dsh-gardener-checkbox-glyph{box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;"));
@@ -533,15 +541,22 @@ test("会话面板契约：折叠动画、顶部操作条、级联确认与删�
   assert.ok(client.includes(".dsh-gardener-btn-select{box-sizing:border-box;flex:0 0 108px!important;width:108px!important;min-width:108px!important;"));
   assert.ok(client.includes("className: \"dsh-gardener-btn-soft dsh-gardener-btn-select\""));
   assert.match(client, /selectDisabled: actionsLocked \|\| selectableRows\.length === 0/);
-  // 全部展开/收起复用同一枚向下箭头，并随状态翻转；不是拿两枚静态箭头互换。
+  // 全部展开/收起用两枚独立 chevron：展开朝外、收起各自翻转朝内，不再旋转整枚对称图标。
   assert.match(client, /expandLabel: allExpanded \? "全部收起" : "全部展开"/);
-  assert.ok(client.includes("expandExpanded: false"));
-  assert.ok(client.includes("expandExpanded: allExpanded"));
+  assert.match(client, /expandExpanded: allExpanded,/);
   assert.match(client, /icon: expandGlyph\(Boolean\(controls\.expandExpanded\)\)/);
   assert.equal((client.match(/expandGlyph\(/g) || []).length, 2);
-  assert.ok(client.includes(".dsh-gardener-expand-glyph{display:inline-flex;align-items:center;justify-content:center;transform:rotate(0deg);"));
-  assert.ok(client.includes("transition:transform 220ms cubic-bezier(.2,.7,.3,1);"));
-  assert.ok(client.includes(".dsh-gardener-expand-glyph.is-expanded{transform:rotate(180deg);}"));
+  assert.equal(client.includes("ChevronsUpDownIcon"), false);
+  assert.equal(client.includes("ChevronDownIcon"), false);
+  assert.ok(client.includes('className: "dsh-gardener-expand-chevron dsh-gardener-expand-top"'));
+  assert.ok(client.includes('className: "dsh-gardener-expand-chevron dsh-gardener-expand-bottom"'));
+  assert.ok(client.includes('d: "M3.5 6.25 8 1.75l4.5 4.5"'));
+  assert.ok(client.includes('d: "M3.5 9.75 8 14.25l4.5-4.5"'));
+  assert.ok(client.includes(".dsh-gardener-expand-glyph svg{display:block;width:16px;height:16px;overflow:visible;}"));
+  assert.ok(client.includes(".dsh-gardener-expand-chevron{fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;"));
+  assert.ok(client.includes("transform-box:fill-box;transform-origin:center;transition:transform 220ms cubic-bezier(.2,.7,.3,1);}"));
+  assert.ok(client.includes(".dsh-gardener-expand-glyph.is-expanded .dsh-gardener-expand-chevron{transform:rotate(180deg);}"));
+  assert.equal(client.includes(".dsh-gardener-expand-glyph.is-expanded{transform:rotate(180deg);}"), false);
   assert.match(client, /expandDisabled: actionsLocked \|\| groupKeys\.length === 0/);
   assert.match(client, /onToggleExpand: \(\) => setAllGroups\(allExpanded\)/);
   assert.match(client, /const selectedRows = selectableRows\.filter\(\(row\) => selected\[row\.sessionId\]\)/);
@@ -561,33 +576,51 @@ test("会话面板契约：折叠动画、顶部操作条、级联确认与删�
   assert.ok(client.includes("`${groupKeys.length} 个分组 · ${totals.count} 个会话 · 共 ${fmtBytes(totals.bytes)}`"));
   assert.doesNotMatch(client, /dsh-gardener-list-tools-summary/);
 
-  // 首次读取：顶部概览骨架固定在滚动区外，表头与会话行骨架在滚动区，全部带扫光动画。
+  // 首次读取、错误重试和手动刷新统一进入整框骨架；顶部概览、工具栏、表头与会话行都带扫光。
+  assert.match(client, /if \(!data \|\| \(loading && !deleting\)\) \{/);
   assert.ok(client.includes("background-color:var(--dsw-alias-bg-skeleton,var(--dsw-alias-interactive-bg-hover));"));
   assert.ok(client.includes("background-image:linear-gradient(100deg,transparent 20%,color-mix(in srgb,var(--dsw-alias-label-primary) 8%,transparent) 42%,transparent 64%);"));
   assert.ok(client.includes("@keyframes dsh-gardener-skeleton-shimmer{from{background-position:100% 0}to{background-position:0% 0}}"));
   assert.match(client, /className: "dsh-gardener-panel-overview dsh-gardener-skeleton-overview"/);
-  assert.match(client, /header,\s*loadingOverview,\s*loadingToolbar,\s*h\("div", \{ key: "scroll", className: "dsh-gardener-panel-scroll" \}, loading\),/);
+  assert.match(client, /header,\s*loadingOverview,\s*loadingToolbar,\s*h\("div", \{ key: "scroll", className: "dsh-gardener-panel-scroll" \}, loading\),\s*loadingMask,/);
   assert.match(client, /className: "dsh-gardener-skeleton-table"/);
   assert.match(client, /className: "dsh-gardener-skeleton-thead"/);
   assert.match(client, /className: "dsh-gardener-skeleton-actions"/);
   assert.match(client, /className: "dsh-gardener-skeleton"/);
-  assert.match(client, /"aria-label": "正在读取会话列表…"/);
+  assert.match(client, /const loadingLabel = "正在读取会话列表…";/);
+  assert.match(client, /"aria-label": loadingLabel/);
   assert.match(client, /const skeletonGroups = \[3, 2, 1\]/);
   assert.equal((client.match(/正在读取会话列表…/g) || []).length, 1);
+  assert.match(client, /className: "dsh-gardener-loading-stage"/);
+  assert.match(client, /className: "dsh-gardener-loading-indicator"/);
+  assert.match(client, /h\("div", \{ className: "dsh-gardener-skeleton" \}, skeletonGroups\)/);
+  // 遮罩与提示挂在整扇面板（含 header）之下并居中，不再只覆盖滚动区；半透明模糊层拦截点击。
+  assert.match(client, /const loadingMask = error\s*\? null\s*: h\(\s*"div",\s*\{\s*key: "loading-mask",\s*className: "dsh-gardener-loading-mask",\s*role: "status",/);
+  assert.ok(client.includes(".dsh-gardener-loading-mask{position:absolute;inset:0;z-index:30;display:flex;align-items:center;justify-content:center;"));
+  assert.ok(client.includes("pointer-events:auto;background:color-mix(in srgb,var(--dsw-alias-bg-layer-1,#fff) 52%,transparent);"));
+  assert.ok(client.includes("backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px);animation:dsh-gardener-mask-in 160ms ease-out both;}"));
+  assert.ok(client.includes(".dsh-gardener-skeleton-toolbar{justify-content:space-between;pointer-events:none;}"));
+  assert.ok(client.includes(".dsh-gardener-skeleton-button{width:108px;height:36px;border-radius:var(--dsw-radius-md);}"));
+  assert.ok(client.includes(".dsh-gardener-skeleton-button.is-expand,.dsh-gardener-skeleton-button.is-delete{width:106px;}"));
+  assert.ok(client.includes(".dsh-gardener-skeleton-button.is-refresh{width:57px;}"));
+  assert.ok(client.includes(".dsh-gardener-skeleton-bar,.dsh-gardener-skeleton-box,.dsh-gardener-skeleton-pill,.dsh-gardener-skeleton-action,.dsh-gardener-skeleton-chevron,.dsh-gardener-skeleton-button{"));
+  assert.equal(client.includes("position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:1;"), false);
+  assert.ok(client.includes("pointer-events:none;white-space:nowrap;"));
 
-  // loading 回归 0.6.2 的自绘圆环；刷新保留列表且不再额外画进度条。
+  // loading 为自绘圆角方形：旋转外轮廓，大小号同形；删除后刷新仍保留整框忙碌遮罩，不额外画进度条。
   assert.match(client, /className: refreshStatus \? "dsh-gardener-btn-busy" : undefined/);
   assert.ok(client.includes('className: `dsh-gardener-spinner${small ? " dsh-gardener-spinner-sm" : ""}`'));
-  assert.equal((client.match(/loadingSpinner\(/g) || []).length, 5);
+  assert.equal((client.match(/loadingSpinner\(/g) || []).length, 6);
   assert.equal(client.includes("StateDot"), false);
   assert.equal(client.includes("loadingDot"), false);
   assert.equal(client.includes("IconChecklistOutlineRegular"), false);
   assert.equal(client.includes("IconCheckCircleFillRegular"), false);
   assert.equal(client.includes("IconChevronsUpDownOutlineRegular"), false);
-  assert.ok(client.includes(".dsh-gardener-spinner{box-sizing:border-box;width:24px;height:24px;flex:none;border-radius:50%;"));
-  assert.ok(client.includes("border:2px solid var(--dsw-alias-border-l4);border-top-color:var(--dsw-alias-label-secondary);"));
-  assert.ok(client.includes("animation:dsh-gardener-spin 760ms linear infinite;}"));
-  assert.ok(client.includes(".dsh-gardener-spinner-sm{width:14px;height:14px;}"));
+  assert.ok(client.includes(".dsh-gardener-spinner{box-sizing:border-box;width:24px;height:24px;flex:none;border-radius:7px;"));
+  assert.ok(client.includes("border:2px solid color-mix(in srgb,currentColor 30%,transparent);border-top-color:currentColor;border-right-color:color-mix(in srgb,currentColor 62%,transparent);"));
+  assert.ok(client.includes("animation:dsh-gardener-spin 760ms linear infinite;will-change:transform;}"));
+  assert.ok(client.includes(".dsh-gardener-spinner-sm{width:16px;height:16px;border-radius:5px;}"));
+  assert.equal(client.includes("border-radius:50%;"), false);
   assert.ok(client.includes("@keyframes dsh-gardener-spin{to{transform:rotate(360deg)}}"));
   assert.ok(client.includes(".dsh-gardener-spinner{animation-duration:1.6s;}"));
   assert.equal(client.includes("dsh-gardener-progress"), false);

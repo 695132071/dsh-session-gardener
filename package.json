@@ -1,6 +1,6 @@
 {
   "name": "dsh-session-gardener",
-  "version": "0.6.7",
+  "version": "0.6.10",
   "description": "DSH 0.4 会话整理：通过官方 deleteSession 事务永久删除会话及子代理/侧对话后代，同步工作区、归档与置顶引用；提供按工作区 ID 分组的整理面板、未登记日志扫描、批量清理，并接入官方插件页的版本信息与更新。",
   "repository": {
     "type": "git",
