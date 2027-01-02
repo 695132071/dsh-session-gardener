@@ -816,10 +816,11 @@ test("活 Agent 删除失败：在确认框内按实际数量提示并列出分�
   assert.match(client, /message = liveAgentHeldMessage\(liveAgentSessions\.length\)/);
   assert.match(client, /const hasError = isError \|\| Boolean\(error\)/);
   assert.match(client, /const footer = hasError\s*\? \[h\(Button, \{ key: "ack", variant: "primary", onClick: \(\) => settle\(false\) \}, "知道了"\)\]/);
-  assert.match(client, /deleteFailureList: \{\s*margin: "0",\s*padding: "0",\s*listStyle: "none",/);
-  assert.match(client, /deleteFailureItem: \{\s*display: "flex",\s*alignItems: "flex-start",\s*gap: "6px",/);
-  assert.equal((client.match(/style: S\.deleteFailureItem/g) || []).length, 2);
-  assert.equal((client.match(/style: S\.deleteFailureBullet, "aria-hidden": "true" \}, "·"/g) || []).length, 2);
+  // 失败项必须是浏览器原生无序列表：保留 disc 圆点和缩进，不再用 flex 与
+  // 手工 span 项目符号模拟列表；长列表仍可在错误块内滚动。
+  assert.match(client, /deleteFailureList: \{\s*margin: "0",\s*padding: "0 0 0 18px",\s*listStyleType: "disc",\s*listStylePosition: "outside",\s*maxHeight: "180px",\s*overflowY: "auto",/);
+  assert.doesNotMatch(client, /deleteFailureItem|deleteFailureBullet|listStyle: "none"/);
+  assert.equal((client.match(/h\(\s*"li",\s*\{ key: `(?:live|other)-\$\{index\}` \},/g) || []).length, 2);
   assert.match(client, /deleteFailureMessage: \{\s*marginTop: "10px",\s*paddingTop: "10px",\s*borderTop: "1px solid color-mix\(in srgb,var\(--dsw-alias-state-error-primary\) 30%,transparent\)",\s*fontWeight: 500,\s*whiteSpace: "pre-line",/);
 });
 
