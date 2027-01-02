@@ -210,9 +210,9 @@ test("官方报写锁且活 Agent 属于本进程：不调用 scope.dispose、�
 
   await assert.rejects(
     () => purgeOne(ctx, "sess-live", false),
-    (error) => error.code === "LIVE_AGENT_HELD"
-      && error.detail === "held by this process"
-      && error.message === "以上会话存在活Agent并持有写锁，导致删除失败;\n请重启DSH后，以不进入对应会话的情况下再进行删除;",
+      (error) => error.code === "LIVE_AGENT_HELD"
+        && error.detail === "held by this process"
+        && error.message === "以上「1」个会话存在活Agent并持有写锁，导致删除失败;\n请重启DSH后，以不进入对应会话的情况下再进行删除;",
   );
   assert.deepEqual(calls.delete, ["sess-live"], "只调用一次官方事务，不盲目重试");
   assert.deepEqual(disposed, [], "scope.dispose 不是 Agent 的注销接口，绝不能调用");
@@ -784,12 +784,15 @@ test("会话面板契约：折叠动画、顶部操作条、级联确认与删�
   assert.match(client, /if \(!refreshed\) return;\s*pushToast\(cascadeCount > 0 \? "已连同对应父会话永久删除"/);
 });
 
-test("活 Agent 删除失败：在确认框内列出分组与会话，不在面板顶部报错", () => {
+test("活 Agent 删除失败：在确认框内按实际数量提示并列出分组与会话，不在面板顶部报错", () => {
   const client = fs.readFileSync(new URL("../lib/client.js", import.meta.url), "utf8");
   const backend = fs.readFileSync(new URL("../lib/index.js", import.meta.url), "utf8");
 
   assert.ok(backend.includes(
-    'const LIVE_AGENT_HELD_MESSAGE = "以上会话存在活Agent并持有写锁，导致删除失败;\\n请重启DSH后，以不进入对应会话的情况下再进行删除;";',
+    'const LIVE_AGENT_HELD_MESSAGE = "以上「1」个会话存在活Agent并持有写锁，导致删除失败;\\n请重启DSH后，以不进入对应会话的情况下再进行删除;";',
+  ));
+  assert.ok(client.includes(
+    "return `以上「${count}」个会话存在活Agent并持有写锁，导致删除失败;\\n请重启DSH后，以不进入对应会话的情况下再进行删除;`;",
   ));
   assert.match(client, /throw attachLiveAgentTargets\(caught, failureTargets\)/);
   assert.doesNotMatch(client, /return \{\s*ok: false,\s*message: caught\?\.message/);
@@ -798,10 +801,29 @@ test("活 Agent 删除失败：在确认框内列出分组与会话，不在面�
   assert.match(client, /style: S\.deleteFailure/);
   assert.match(client, /style: S\.deleteFailureList/);
   assert.match(client, /`分组「\$\{row\.groupTitle\}」会话「\$\{row\.sessionTitle\}」`/);
-  assert.match(client, /error\.liveAgentSessions = failed\.map\(\(item\) => failureTargetForRoot\(item\.sessionId\)\)/);
-  assert.match(client, /const error = new Error\(String\(failed\[0\]\.message \|\| "删除失败"\)\)/);
+  assert.match(client, /const details = failed\.map\(\(item\) => \(\{/);
+  assert.match(client, /const liveFailures = details\.filter\(\(item\) => item\.code === "LIVE_AGENT_HELD"\)/);
+  assert.match(client, /error\.liveAgentSessions = liveFailures\.map\(\(item\) => \(\{/);
+  assert.match(client, /error\.code = liveFailures\.length === failed\.length \? "LIVE_AGENT_HELD" : "DELETE_PARTIAL"/);
+  assert.match(client, /error\.otherFailures = otherFailures/);
   assert.match(client, /deleteFailure: \{[\s\S]*?background: "var\(--dsw-alias-interactive-bg-hover-danger\)"/);
   assert.doesNotMatch(client, /setError\(`(?:批量)?删除失败/);
-  assert.match(client, /caught\?\.code === "LIVE_AGENT_HELD"\s*\|\|\s*\/\^\(\?:删除\|批量删除\|清理\)失败\/\.test\(raw\) \? raw : `删除失败：\$\{raw\}`/);
+  assert.match(client, /message = liveAgentHeldMessage\(liveAgentSessions\.length\)/);
+  assert.match(client, /const hasError = isError \|\| Boolean\(error\)/);
+  assert.match(client, /const footer = hasError\s*\? \[h\(Button, \{ key: "ack", variant: "primary", onClick: \(\) => settle\(false\) \}, "知道了"\)\]/);
   assert.match(client, /deleteFailureMessage: \{\s*marginTop: "8px",\s*fontWeight: 500,\s*whiteSpace: "pre-line",/);
+});
+
+test("批量部分成功：Toast 汇总成功与失败数量，确认框保留各失败的会话名", () => {
+  const client = fs.readFileSync(new URL("../lib/client.js", import.meta.url), "utf8");
+
+  assert.match(
+    client,
+    /if \(failed\.length > 0\) \{\s*pushToast\(\s*`\$\{done\.length\} 个会话删除成功，\$\{failed\.length\} 个会话删除失败`,\s*\{ tone: "neutral" \},\s*\);\s*\}/,
+  );
+  assert.match(client, /toastState = \{ id: toastSeq, text, tone: options\.tone === "neutral" \? "neutral" : "success" \}/);
+  assert.match(client, /tone: toast\.tone === "success" \? "success" : undefined/);
+  assert.match(client, /`分组「\$\{row\.groupTitle\}」会话「\$\{row\.sessionTitle\}」：\$\{row\.message\}`/);
+  assert.match(client, /\.\.\.error\.otherFailures\.map\(\(row, index\) => h\(/);
+  assert.match(client, /另有 \$\{otherFailures\.length\} 个会话因其他原因删除失败，原因见上方列表。/);
 });
