@@ -139,6 +139,38 @@ test("单个删除只调用官方 deleteSession；不自行删日志或缓存", 
   assert.equal(fs.existsSync(cache), true, "插件不能再手删投影缓存");
 });
 
+test("待收养会话可以主动删除，仍只调用官方 deleteSession", async (t) => {
+  const home = makeHome(t);
+  const pendingDir = writeSession(home, "ws-a", "pending", {
+    type: "session",
+    id: "pending",
+    cwd: "D:\\fake",
+  });
+  const { registry, calls } = makeRegistry({
+    sessionIds: [],
+    deleteSession: async (id) => {
+      fs.rmSync(pendingDir, { recursive: true, force: true });
+      return [id];
+    },
+  });
+
+  const stats = await buildStats(ctxOf(registry));
+  const pending = stats.sessions.find((row) => row.sessionId === "pending");
+  assert.equal(pending.pendingAdoption, true);
+  assert.equal(pending.accounted, false);
+  assert.equal(pending.deleteBlocked, false);
+
+  const result = await purgeOne(ctxOf(registry), "pending", false);
+
+  assert.deepEqual(result, {
+    sessionId: "pending",
+    deleted: true,
+    deletedIds: ["pending"],
+  });
+  assert.deepEqual(calls.delete, ["pending"]);
+  assert.equal(fs.existsSync(pendingDir), false);
+});
+
 test("旧前端传 force 不会触发第二套删除流程", async (t) => {
   makeHome(t);
   const { registry, calls } = makeRegistry({
@@ -383,9 +415,9 @@ test("统计按 workspace.id 和可见 sessionIds 归属；损坏日志标为无
   assert.equal(rows.get("sess-hidden").orphan, true);
   assert.equal(rows.get("pending").pendingAdoption, true);
   assert.equal(rows.get("pending").orphan, false);
-  assert.equal(rows.get("pending").deleteBlocked, true);
-  assert.equal(rows.get("pending").deleteBlockedCode, "PENDING_ADOPTION");
-  assert.match(rows.get("pending").deleteBlockedMessage, /自动收养/);
+  assert.equal(rows.get("pending").deleteBlocked, false);
+  assert.equal(rows.get("pending").deleteBlockedCode, null);
+  assert.equal(rows.get("pending").deleteBlockedMessage, null);
   assert.equal(rows.get("bad").unreadable, true);
   assert.equal(rows.get("bad").orphan, false, "解析失败的日志不得被猜成可删孤儿");
   assert.equal(rows.get("bad").deleteBlocked, true);
@@ -462,7 +494,8 @@ test("仍在主会话下的子代理提前禁删，不再显示成待收养或�
   assert.equal(lost.parentExists, false);
   assert.equal(lost.protectedChild, false);
   assert.equal(lost.pendingAdoption, true, "父会话已不存在的未记账子代理回到正常收养路径");
-  assert.equal(lost.deleteBlockedCode, "PENDING_ADOPTION");
+  assert.equal(lost.deleteBlocked, false);
+  assert.equal(lost.deleteBlockedCode, null);
 
   assert.equal(stats.totals.protectedCount, 2);
   assert.equal(stats.totals.protectedBytes, child.bytes + grandchild.bytes);
@@ -496,6 +529,9 @@ test("前后端源码不再保留旧式强删、两段式 force 或按 path 分�
   );
   assert.match(client, /blockedMessage\(row\) === null/);
   assert.match(client, /row\.deleteBlockedMessage/);
+  assert.match(client, /if \(row\.deleteBlockedCode === "PENDING_ADOPTION"\) return null;/);
+  assert.doesNotMatch(client, /pendingBar|totals\.pendingCount|不提供删除|重启 DSH 会自动归位/);
+  assert.doesNotMatch(backend, /PENDING_ADOPTION/);
   assert.match(client, /className: rowDeleting \? "dsh-gardener-row-deleting" : undefined/);
   assert.match(client, /Array\.isArray\(deleting\.ids\)/);
   assert.doesNotMatch(client, /busy \? "读取中…" : "没有会话"/);
