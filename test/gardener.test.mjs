@@ -651,6 +651,10 @@ test("会话面板契约：折叠动画、顶部操作条、级联确认与删�
   assert.match(client, /className: "dsh-gardener-list-tools"/);
   assert.match(client, /className: "dsh-gardener-list-tools-end"/);
   assert.match(client, /className: "dsh-gardener-btn-soft"/);
+  assert.ok(client.includes(
+    '"padding:10px 24px 8px;border-top:1px solid var(--dsw-alias-border-l4);",\n'
+    + '        "border-bottom:1px solid var(--dsw-alias-border-l4);}",',
+  ));
   assert.ok(client.includes("const loadingToolbar = h("));
   assert.ok(client.includes('className: "dsh-gardener-list-tools dsh-gardener-skeleton-toolbar"'));
   for (const modifier of ["is-select", "is-expand", "is-delete", "is-refresh"]) {
@@ -800,6 +804,7 @@ test("活 Agent 删除失败：在确认框内按实际数量提示并列出分�
   assert.match(client, /setError\(describeDeleteFailure\(caught\)\)/);
   assert.match(client, /style: S\.deleteFailure/);
   assert.match(client, /style: S\.deleteFailureList/);
+  assert.match(client, /"ul",\s*\{ style: S\.deleteFailureList \}/);
   assert.match(client, /`分组「\$\{row\.groupTitle\}」会话「\$\{row\.sessionTitle\}」`/);
   assert.match(client, /const details = failed\.map\(\(item\) => \(\{/);
   assert.match(client, /const liveFailures = details\.filter\(\(item\) => item\.code === "LIVE_AGENT_HELD"\)/);
@@ -811,7 +816,11 @@ test("活 Agent 删除失败：在确认框内按实际数量提示并列出分�
   assert.match(client, /message = liveAgentHeldMessage\(liveAgentSessions\.length\)/);
   assert.match(client, /const hasError = isError \|\| Boolean\(error\)/);
   assert.match(client, /const footer = hasError\s*\? \[h\(Button, \{ key: "ack", variant: "primary", onClick: \(\) => settle\(false\) \}, "知道了"\)\]/);
-  assert.match(client, /deleteFailureMessage: \{\s*marginTop: "8px",\s*fontWeight: 500,\s*whiteSpace: "pre-line",/);
+  assert.match(client, /deleteFailureList: \{\s*margin: "0",\s*padding: "0",\s*listStyle: "none",/);
+  assert.match(client, /deleteFailureItem: \{\s*display: "flex",\s*alignItems: "flex-start",\s*gap: "6px",/);
+  assert.equal((client.match(/style: S\.deleteFailureItem/g) || []).length, 2);
+  assert.equal((client.match(/style: S\.deleteFailureBullet, "aria-hidden": "true" \}, "·"/g) || []).length, 2);
+  assert.match(client, /deleteFailureMessage: \{\s*marginTop: "10px",\s*paddingTop: "10px",\s*borderTop: "1px solid color-mix\(in srgb,var\(--dsw-alias-state-error-primary\) 30%,transparent\)",\s*fontWeight: 500,\s*whiteSpace: "pre-line",/);
 });
 
 test("批量部分成功：Toast 汇总成功与失败数量，确认框保留各失败的会话名", () => {
