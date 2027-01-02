@@ -17,6 +17,7 @@ import {
   purgeCaches,
   purgeOne,
   purgeOrphans,
+  hasOwnLiveAgent,
   listOrphanCaches,
 } from "../lib/index.js";
 
@@ -183,6 +184,101 @@ test("旧前端传 force 不会触发第二套删除流程", async (t) => {
   assert.deepEqual(result.deletedIds, ["sess-live", "side-1"]);
   assert.deepEqual(calls.delete, ["sess-live"], "包括活跃会话在内只走一次官方事务");
   assert.deepEqual(calls.archive, []);
+});
+
+test("官方报写锁且活 Agent 属于本进程：不调用 scope.dispose、不重试，给出可执行的恢复文案", async (t) => {
+  const home = makeHome(t);
+  const dir = writeSession(home, "ws-a", "sess-live", { type: "session", id: "sess-live" });
+  const disposed = [];
+  const agent = {
+    id: "sess-live",
+    status: "idle",
+    scope: {
+      async dispose() {
+        disposed.push("unexpected");
+      },
+    },
+  };
+  const agents = { get: (id) => (id === "sess-live" ? agent : undefined) };
+  const { registry, calls } = makeRegistry({
+    sessionIds: ["sess-live"],
+    deleteSession: async (id) => {
+      throw namedError("SessionAlreadyOwnedError", "held by this process");
+    },
+  });
+  const ctx = { ...ctxOf(registry), get: (name) => (name === "agents" ? agents : undefined) };
+
+  await assert.rejects(
+    () => purgeOne(ctx, "sess-live", false),
+    (error) => error.code === "LIVE_AGENT_HELD"
+      && error.detail === "held by this process"
+      && error.message === "以上会话存在活Agent并持有写锁，导致删除失败;\n请重启DSH后，以不进入对应会话的情况下再进行删除;",
+  );
+  assert.deepEqual(calls.delete, ["sess-live"], "只调用一次官方事务，不盲目重试");
+  assert.deepEqual(disposed, [], "scope.dispose 不是 Agent 的注销接口，绝不能调用");
+  assert.deepEqual(calls.archive, []);
+  assert.equal(fs.existsSync(dir), true, "未删净时不能动会话文件");
+});
+
+test("外部进程持锁：本进程没有活 Agent 时不谎称已释放，也不重试或碰文件", async (t) => {
+  const home = makeHome(t);
+  const dir = writeSession(home, "ws-a", "sess-external", { type: "session", id: "sess-external" });
+  const agents = { get: () => undefined };
+  const { registry, calls } = makeRegistry({
+    sessionIds: ["sess-external"],
+    deleteSession: async () => {
+      throw namedError("SessionAlreadyOwnedError", "held by another process");
+    },
+  });
+  const ctx = { ...ctxOf(registry), get: (name) => (name === "agents" ? agents : undefined) };
+
+  assert.equal(hasOwnLiveAgent(ctx, "sess-external"), false);
+  await assert.rejects(
+    () => purgeOne(ctx, "sess-external", false),
+    (error) => error.code === "SESSION_BUSY" && /另一个 DSH 进程/.test(error.message),
+  );
+  assert.deepEqual(calls.delete, ["sess-external"]);
+  assert.equal(fs.existsSync(dir), true);
+});
+
+test("本进程 Agent 检测只读、无副作用；缺少或损坏的注册表退化为官方原错误分类", async (t) => {
+  const home = makeHome(t);
+  const dir = writeSession(home, "ws-a", "sess-live", { type: "session", id: "sess-live" });
+  assert.equal(hasOwnLiveAgent({}, "sess-live"), false, "没有 ctx.get/agents 时不报错");
+  assert.equal(hasOwnLiveAgent({ get: () => { throw new Error("unavailable"); } }, "sess-live"), false);
+  assert.equal(hasOwnLiveAgent({ get: () => ({ get: () => { throw new Error("closed"); } }) }, "sess-live"), false);
+  assert.equal(hasOwnLiveAgent({ get: () => ({ get: () => ({ id: "different" }) }) }, "sess-live"), false);
+
+  const agentWithoutScope = { id: "sess-live", status: "idle" };
+  const agents = { get: (id) => (id === "sess-live" ? agentWithoutScope : undefined) };
+  assert.equal(hasOwnLiveAgent({ get: () => agents }, "sess-live"), true, "不读取 scope，也不要求 dispose");
+  assert.equal(Object.hasOwn(agentWithoutScope, "scope"), false, "诊断不能给 Agent 添加属性");
+
+  const { registry, calls } = makeRegistry({
+    sessionIds: ["sess-live"],
+    deleteSession: async () => {
+      throw namedError("SessionAlreadyOwnedError", "still held");
+    },
+  });
+  const ctx = { ...ctxOf(registry), get: (name) => (name === "agents" ? agents : undefined) };
+  await assert.rejects(
+    () => purgeOne(ctx, "sess-live", false),
+    (error) => error.code === "LIVE_AGENT_HELD" && error.detail === "still held",
+  );
+  assert.deepEqual(calls.delete, ["sess-live"]);
+  assert.equal(fs.existsSync(dir), true);
+
+  const ctxNoRegistry = {
+    ...ctxOf(makeRegistry({
+      deleteSession: async () => {
+        throw namedError("SessionAlreadyOwnedError", "external");
+      },
+    }).registry),
+  };
+  await assert.rejects(
+    () => purgeOne(ctxNoRegistry, "sess-live", false),
+    (error) => error.code === "SESSION_BUSY" && error.detail === "external",
+  );
 });
 
 test("官方删除失败时映射错误，且不继续执行任何本地清理", async (t) => {
@@ -686,4 +782,26 @@ test("会话面板契约：折叠动画、顶部操作条、级联确认与删�
   assert.match(client, /deleting\.label \|\| "正在处理…"/);
   assert.match(client, /if \(!refreshed\) return;\s*pushToast\(cascade \? "已连同父会话永久删除"/);
   assert.match(client, /if \(!refreshed\) return;\s*pushToast\(cascadeCount > 0 \? "已连同对应父会话永久删除"/);
+});
+
+test("活 Agent 删除失败：在确认框内列出分组与会话，不在面板顶部报错", () => {
+  const client = fs.readFileSync(new URL("../lib/client.js", import.meta.url), "utf8");
+  const backend = fs.readFileSync(new URL("../lib/index.js", import.meta.url), "utf8");
+
+  assert.ok(backend.includes(
+    'const LIVE_AGENT_HELD_MESSAGE = "以上会话存在活Agent并持有写锁，导致删除失败;\\n请重启DSH后，以不进入对应会话的情况下再进行删除;";',
+  ));
+  assert.match(client, /throw attachLiveAgentTargets\(caught, failureTargets\)/);
+  assert.doesNotMatch(client, /return \{\s*ok: false,\s*message: caught\?\.message/);
+  assert.doesNotMatch(client, /outcome\.value\.ok/);
+  assert.match(client, /setError\(describeDeleteFailure\(caught\)\)/);
+  assert.match(client, /style: S\.deleteFailure/);
+  assert.match(client, /style: S\.deleteFailureList/);
+  assert.match(client, /`分组「\$\{row\.groupTitle\}」会话「\$\{row\.sessionTitle\}」`/);
+  assert.match(client, /error\.liveAgentSessions = failed\.map\(\(item\) => failureTargetForRoot\(item\.sessionId\)\)/);
+  assert.match(client, /const error = new Error\(String\(failed\[0\]\.message \|\| "删除失败"\)\)/);
+  assert.match(client, /deleteFailure: \{[\s\S]*?background: "var\(--dsw-alias-interactive-bg-hover-danger\)"/);
+  assert.doesNotMatch(client, /setError\(`(?:批量)?删除失败/);
+  assert.match(client, /caught\?\.code === "LIVE_AGENT_HELD"\s*\|\|\s*\/\^\(\?:删除\|批量删除\|清理\)失败\/\.test\(raw\) \? raw : `删除失败：\$\{raw\}`/);
+  assert.match(client, /deleteFailureMessage: \{\s*marginTop: "8px",\s*fontWeight: 500,\s*whiteSpace: "pre-line",/);
 });
